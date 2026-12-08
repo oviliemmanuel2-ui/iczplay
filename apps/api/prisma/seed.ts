@@ -2,10 +2,29 @@ import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import {
   ADMIN_PERMISSIONS,
+  AdminPermissionCode,
   AdminRoleCode,
 } from '@iczplay/shared';
 
-const prisma = new PrismaClient();
+const seedDbUrl = process.env.DATABASE_URL || '';
+const seedPostgresUrl = process.env.POSTGRES_URL;
+const prisma = new PrismaClient(
+  seedDbUrl.startsWith('prisma+postgres://') && seedPostgresUrl
+    ? { datasources: { db: { url: seedPostgresUrl } } }
+    : undefined,
+);
+
+const VALID_PERMISSION_CODES: ReadonlySet<string> = new Set<string>(
+  Object.values(ADMIN_PERMISSIONS),
+);
+
+function isValidPermissionCode(value: unknown): value is AdminPermissionCode {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    VALID_PERMISSION_CODES.has(value)
+  );
+}
 
 async function ensureFootballMarkets(
   eventId: string,
@@ -281,9 +300,15 @@ async function main() {
   }
 
   // 2. Permissions & 7 Admin Roles
-  const allPermissionCodes = Object.values(ADMIN_PERMISSIONS);
+  const rawPermissionCodes: readonly unknown[] = Object.values(ADMIN_PERMISSIONS);
+  const allPermissionCodes: AdminPermissionCode[] = [];
   const permRecords: Record<string, string> = {};
-  for (const code of allPermissionCodes) {
+  for (const rawCode of rawPermissionCodes) {
+    if (!isValidPermissionCode(rawCode)) {
+      throw new Error(`Invalid admin permission code in seed: ${String(rawCode)}`);
+    }
+    const code: AdminPermissionCode = rawCode;
+    allPermissionCodes.push(code);
     const p = await prisma.adminPermission.upsert({
       where: { code },
       update: {},

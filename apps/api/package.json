@@ -4,13 +4,18 @@
   "private": true,
   "description": "ICZPLAY Core Backend API & Betting Engine",
   "scripts": {
-    "build": "nest build",
+    "build": "npm --prefix ../../packages/shared run build && node scripts/prisma-generate.mjs && nest build",
     "dev": "nest start --watch",
     "start": "node dist/src/main.js",
-    "db:generate": "prisma generate --schema=prisma/schema.prisma",
+    "db:generate": "node scripts/prisma-generate.mjs",
+    "db:generate:pg": "node scripts/prisma-generate.mjs --postgres",
     "db:push": "prisma db push --schema=prisma/schema.prisma",
+    "db:push:pg": "prisma db push --schema=prisma/schema.postgresql.prisma",
     "db:seed": "tsx prisma/seed.ts",
     "test": "jest --runInBand"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@iczplay/shared": "*",

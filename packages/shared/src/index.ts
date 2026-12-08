@@ -209,6 +209,9 @@ export const ADMIN_PERMISSIONS = {
   SETTINGS_MANAGE: 'settings:manage',
 } as const;
 
+export type AdminPermissionCode =
+  (typeof ADMIN_PERMISSIONS)[keyof typeof ADMIN_PERMISSIONS];
+
 export interface BetSlipSelectionDto {
   eventId: string;
   marketId: string;

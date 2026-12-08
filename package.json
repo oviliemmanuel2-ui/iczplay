@@ -10,18 +10,18 @@
     "apps/admin"
   ],
   "scripts": {
-    "dev:api": "npm.cmd run dev -w apps/api",
-    "dev:web": "npm.cmd run dev -w apps/web",
-    "dev:admin": "npm.cmd run dev -w apps/admin",
-    "build:shared": "npm.cmd run build -w packages/shared",
-    "build:api": "npm.cmd run build -w apps/api",
-    "build:web": "npm.cmd run build -w apps/web",
-    "build:admin": "npm.cmd run build -w apps/admin",
-    "build": "npm.cmd run build:shared && npm.cmd run build:api && npm.cmd run build:web && npm.cmd run build:admin",
-    "test": "npm.cmd test -w apps/api",
-    "db:generate": "npm.cmd run db:generate -w apps/api",
-    "db:push": "npm.cmd run db:push -w apps/api",
-    "db:seed": "npm.cmd run db:seed -w apps/api"
+    "dev:api": "npm run dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "dev:admin": "npm run dev -w apps/admin",
+    "build:shared": "npm run build -w packages/shared",
+    "build:api": "npm run build -w apps/api",
+    "build:web": "npm run build -w apps/web",
+    "build:admin": "npm run build -w apps/admin",
+    "build": "npm run build:shared && npm run build:api && npm run build:web && npm run build:admin",
+    "test": "npm test -w apps/api",
+    "db:generate": "npm run db:generate -w apps/api",
+    "db:push": "npm run db:push -w apps/api",
+    "db:seed": "npm run db:seed -w apps/api"
   },
   "engines": {
     "node": ">=20.0.0"

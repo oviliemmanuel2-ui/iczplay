@@ -39,7 +39,8 @@ describe('ICZPLAY Full End-to-End Platform Workflows (API + Ledger + Betting + A
 
   beforeAll(async () => {
     if (fs.existsSync(testDbPath)) fs.unlinkSync(testDbPath);
-    execSync('npx.cmd prisma db push --schema=prisma/schema.prisma --skip-generate', {
+    const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+    execSync(`${npxBin} prisma db push --schema=prisma/schema.prisma --skip-generate`, {
       cwd: path.resolve(__dirname, '..'),
       env: { ...process.env, DATABASE_URL: `file:${testDbPath}` },
       stdio: 'pipe',

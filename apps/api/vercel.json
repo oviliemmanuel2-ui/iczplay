@@ -1,0 +1,5 @@
+{
+  "framework": "nestjs",
+  "installCommand": "cd ../.. && npm install",
+  "buildCommand": "cd ../.. && npm run build -w packages/shared && npm run build -w apps/api"
+}

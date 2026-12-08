@@ -3,6 +3,16 @@ import { PrismaClient } from '@prisma/client';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+  constructor() {
+    const dbUrl = process.env.DATABASE_URL || '';
+    const postgresUrl = process.env.POSTGRES_URL;
+    super(
+      dbUrl.startsWith('prisma+postgres://') && postgresUrl
+        ? { datasources: { db: { url: postgresUrl } } }
+        : undefined,
+    );
+  }
+
   async onModuleInit() {
     await this.$connect();
     const url = process.env.DATABASE_URL || '';
