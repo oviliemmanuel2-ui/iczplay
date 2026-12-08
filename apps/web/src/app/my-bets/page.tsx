@@ -1,0 +1,166 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { Receipt } from 'lucide-react';
+import { formatNGN, formatOdds } from '@iczplay/shared';
+import { useAuth } from '@/contexts/AuthContext';
+import { fetchMyBets, PlacedBet } from '@/services/betting';
+
+const STATUS_TABS = ['ALL', 'PENDING', 'WON', 'LOST', 'VOID'];
+
+export default function MyBetsPage() {
+  const { user, loading: authLoading } = useAuth();
+  const [bets, setBets] = useState<PlacedBet[]>([]);
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!user) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    void fetchMyBets(statusFilter === 'ALL' ? undefined : statusFilter)
+      .then(setBets)
+      .finally(() => setLoading(false));
+  }, [user, statusFilter]);
+
+  if (!authLoading && !user) {
+    return (
+      <div className="mx-auto max-w-lg icz-card p-8 text-center space-y-4">
+        <Receipt className="h-10 w-10 text-[#00E676] mx-auto" />
+        <h1 className="text-xl font-bold text-white">Sign in to view My Bets</h1>
+        <Link href="/auth/login" className="icz-btn-primary px-6 py-2.5 text-sm">
+          Log In
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-black text-white">My Bets &amp; History</h1>
+          <p className="text-xs text-slate-300">
+            Track active, won, lost, and voided demo betting tickets.
+          </p>
+        </div>
+
+        <div className="flex gap-2 overflow-x-auto">
+          {STATUS_TABS.map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setStatusFilter(tab)}
+              className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                statusFilter === tab
+                  ? 'bg-[#00E676] text-[#101C35] shadow-brand-glow'
+                  : 'bg-[#1E2B43] text-slate-200 border border-[#2D3F61] hover:bg-[#273856]'
+              }`}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="h-32 rounded-2xl bg-[#1E2B43] animate-pulse border border-[#2D3F61]" />
+          ))}
+        </div>
+      ) : bets.length === 0 ? (
+        <div className="icz-card p-8 text-center text-sm text-slate-300">
+          No bets found for filter &ldquo;{statusFilter}&rdquo;.{' '}
+          <Link href="/" className="text-[#00E676] font-bold underline">
+            Browse matches →
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {bets.map((bet) => (
+            <div key={bet.id} className="icz-card p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2D3F61] pb-3 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-bold text-white">{bet.reference}</span>
+                  <span className="rounded-lg bg-[#101C35] border border-[#2D3F61] px-2.5 py-0.5 text-[11px] font-semibold text-slate-200">
+                    {bet.betType}
+                  </span>
+                  <span className="text-slate-400">
+                    {new Date(bet.createdAt).toLocaleString('en-NG')}
+                  </span>
+                </div>
+                <span
+                  className={`rounded-full px-3 py-0.5 text-[11px] font-extrabold ${
+                    bet.status === 'WON'
+                      ? 'bg-[#00E676] text-[#101C35]'
+                      : bet.status === 'LOST'
+                        ? 'bg-[#FF4D6D]/20 text-[#FF6B86] border border-[#FF4D6D]/40'
+                        : bet.status === 'VOID'
+                          ? 'bg-[#FFB020]/20 text-[#FFB020] border border-[#FFB020]/40'
+                          : 'bg-[#101C35] text-white border border-[#2D3F61]'
+                  }`}
+                >
+                  {bet.status}
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {bet.selections.map((sel) => (
+                  <div
+                    key={sel.id}
+                    className="flex items-center justify-between text-xs rounded-xl bg-[#101C35] border border-[#2D3F61] px-3.5 py-2.5"
+                  >
+                    <div>
+                      <div className="font-bold text-white">{sel.selectionName}</div>
+                      <div className="text-slate-300">
+                        {sel.marketName} · {sel.eventName}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="font-extrabold text-[#FFB020] tabular-nums">
+                        @{formatOdds(sel.oddsScaled)}
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-300">{sel.status}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-4 pt-1 text-xs">
+                <div>
+                  <span className="text-slate-300">Stake: </span>
+                  <span className="font-bold text-white tabular-nums">{formatNGN(bet.stakeKobo)}</span>
+                  <span className="text-slate-500 mx-2">·</span>
+                  <span className="text-slate-300">Total Odds: </span>
+                  <span className="font-extrabold text-[#FFB020] tabular-nums">
+                    {formatOdds(bet.combinedOddsScaled)}
+                  </span>
+                </div>
+                <div>
+                  {bet.status === 'WON' || bet.status === 'VOID' ? (
+                    <>
+                      <span className="text-slate-300">Settled Return: </span>
+                      <span className="font-black text-sm text-[#00E676] tabular-nums">
+                        {formatNGN(bet.payoutKobo)}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-slate-300">Potential Return: </span>
+                      <span className="font-bold text-white tabular-nums">
+                        {formatNGN(bet.potentialPayoutKobo)}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

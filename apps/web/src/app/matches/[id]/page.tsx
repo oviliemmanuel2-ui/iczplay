@@ -1,0 +1,176 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { useParams } from 'next/navigation';
+import Link from 'next/link';
+import { ArrowLeft, Radio, Clock, Lock } from 'lucide-react';
+import { fetchEventDetail, SportEvent } from '@/services/sports';
+import { useSocket } from '@/contexts/SocketContext';
+import { OddsButton } from '@/components/OddsButton';
+import { BetSlip } from '@/components/BetSlip';
+
+export default function MatchDetailPage() {
+  const params = useParams<{ id: string }>();
+  const eventId = params?.id;
+  const { socket, latestScores, marketStatuses } = useSocket();
+  const [event, setEvent] = useState<SportEvent | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!eventId) return;
+    setLoading(true);
+    void fetchEventDetail(eventId)
+      .then(setEvent)
+      .catch((e) => setError(e instanceof Error ? e.message : 'Match not found'))
+      .finally(() => setLoading(false));
+  }, [eventId]);
+
+  useEffect(() => {
+    if (socket && eventId) {
+      socket.emit('subscribe:event', eventId);
+    }
+  }, [socket, eventId]);
+
+  const liveScore = event ? latestScores[event.id] : undefined;
+  const status = liveScore?.status || event?.status;
+  const homeScore = liveScore ? liveScore.homeScore : event?.homeScore ?? 0;
+  const awayScore = liveScore ? liveScore.awayScore : event?.awayScore ?? 0;
+  const matchMinute = liveScore ? liveScore.matchMinute : event?.matchMinute;
+  const period = liveScore ? liveScore.period : event?.period;
+
+  let stats: Record<string, number> | null = null;
+  if (event?.statsJson) {
+    try {
+      stats = JSON.parse(event.statsJson) as Record<string, number>;
+    } catch {
+      stats = null;
+    }
+  }
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="lg:col-span-9 space-y-5">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-[#00E676] transition"
+        >
+          <ArrowLeft className="h-4 w-4" /> Back to Sportsbook
+        </Link>
+
+        {loading ? (
+          <div className="h-48 rounded-2xl bg-[#1E2B43] animate-pulse border border-[#2D3F61]" />
+        ) : error || !event ? (
+          <div className="rounded-2xl border border-red-400/40 bg-red-500/10 p-6 text-sm text-red-200">
+            {error || 'Event not found'}
+          </div>
+        ) : (
+          <>
+            <div className="rounded-2xl border border-[#2D3F61] bg-gradient-to-br from-[#101C35] via-[#1E2B43] to-[#101C35] p-6 shadow-brand-card">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 mb-4">
+                <span className="font-semibold text-white">
+                  {event.sport.icon} {event.competition.name} · {event.competition.country}
+                </span>
+                {status === 'LIVE' ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FF4D6D]/15 border border-[#FF4D6D]/45 px-3 py-1 font-bold text-[#FF6B86]">
+                    <Radio className="h-3.5 w-3.5 animate-pulse" />
+                    LIVE {matchMinute ? `${matchMinute}'` : ''} {period || ''}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#101C35] border border-[#2D3F61] px-3 py-1 text-slate-200">
+                    <Clock className="h-3.5 w-3.5 text-[#00E676]" />
+                    {new Date(event.startTime).toLocaleString('en-NG')}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 items-center text-center gap-4 py-2">
+                <div>
+                  <div className="inline-block rounded-md bg-[#101C35] border border-[#2D3F61] px-2.5 py-0.5 text-xs font-extrabold text-slate-300">
+                    {event.homeTeam.shortName}
+                  </div>
+                  <div className="text-lg sm:text-2xl font-black text-white mt-2">
+                    {event.homeTeam.name}
+                  </div>
+                </div>
+                <div className="text-3xl sm:text-4xl font-black tabular-nums text-[#00E676]">
+                  {status === 'LIVE' || status === 'FINISHED' ? `${homeScore} : ${awayScore}` : 'VS'}
+                </div>
+                <div>
+                  <div className="inline-block rounded-md bg-[#101C35] border border-[#2D3F61] px-2.5 py-0.5 text-xs font-extrabold text-slate-300">
+                    {event.awayTeam.shortName}
+                  </div>
+                  <div className="text-lg sm:text-2xl font-black text-white mt-2">
+                    {event.awayTeam.name}
+                  </div>
+                </div>
+              </div>
+
+              {stats && (
+                <div className="mt-5 grid grid-cols-3 gap-3 border-t border-[#2D3F61] pt-4 text-center text-xs">
+                  <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+                    <div className="text-slate-300">Possession</div>
+                    <div className="font-extrabold text-[#00E676] mt-1 tabular-nums">
+                      {stats.possessionHome}% - {stats.possessionAway}%
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+                    <div className="text-slate-300">Shots on Target</div>
+                    <div className="font-extrabold text-white mt-1 tabular-nums">
+                      {stats.shotsOnTargetHome} - {stats.shotsOnTargetAway}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+                    <div className="text-slate-300">Corners</div>
+                    <div className="font-extrabold text-[#FFB020] mt-1 tabular-nums">
+                      {stats.cornersHome} - {stats.cornersAway}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-4">
+              {event.markets.map((market) => {
+                const mStatus = marketStatuses[market.id] || market.status;
+                return (
+                  <div key={market.id} className="icz-card p-4 sm:p-5">
+                    <div className="flex items-center justify-between mb-3.5 pb-2 border-b border-[#2D3F61]/80">
+                      <h3 className="text-sm font-extrabold text-white">{market.name}</h3>
+                      {mStatus !== 'OPEN' && (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-[#101C35] border border-[#FFB020]/40 px-2.5 py-0.5 text-[11px] font-bold text-[#FFB020]">
+                          <Lock className="h-3 w-3" /> {mStatus}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {market.selections.map((sel) => (
+                        <OddsButton
+                          key={sel.id}
+                          eventId={event.id}
+                          eventName={`${event.homeTeam.name} vs ${event.awayTeam.name}`}
+                          marketId={market.id}
+                          marketName={market.name}
+                          marketStatus={mStatus}
+                          selectionId={sel.id}
+                          label={sel.name}
+                          selectionName={sel.name}
+                          oddsScaled={sel.oddsScaled}
+                          selectionStatus={sel.status}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="lg:col-span-3">
+        <BetSlip />
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,42 @@
+name: ICZPLAY CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build shared package
+        run: npm run build -w packages/shared
+
+      - name: Generate Prisma Client
+        run: npm run db:generate -w apps/api
+
+      - name: Build backend API
+        run: npm run build -w apps/api
+
+      - name: Build customer web app
+        run: npm run build -w apps/web
+
+      - name: Build admin console
+        run: npm run build -w apps/admin
+
+      - name: Run unit and E2E tests
+        run: npm test -w apps/api

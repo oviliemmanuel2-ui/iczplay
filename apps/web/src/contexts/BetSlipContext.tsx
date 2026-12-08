@@ -1,0 +1,175 @@
+'use client';
+
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { calculateCombinedOddsScaled, calculatePotentialPayoutKobo } from '@iczplay/shared';
+import { useSocket } from './SocketContext';
+import { useAuth } from './AuthContext';
+import { syncBetSlipToServer } from '@/services/betting';
+
+export interface SlipSelection {
+  eventId: string;
+  marketId: string;
+  selectionId: string;
+  eventName: string;
+  marketName: string;
+  selectionName: string;
+  oddsScaled: number;
+}
+
+interface BetSlipContextValue {
+  items: SlipSelection[];
+  stakeNaira: number;
+  stakeKobo: number;
+  combinedOddsScaled: number;
+  potentialPayoutKobo: number;
+  isMobileOpen: boolean;
+  setMobileOpen: (open: boolean) => void;
+  setStakeNaira: (amount: number) => void;
+  toggleSelection: (sel: SlipSelection) => void;
+  removeSelection: (selectionId: string) => void;
+  clearSlip: () => void;
+  hasSelection: (selectionId: string) => boolean;
+}
+
+const SLIP_STORAGE_KEY = 'iczplay_betslip_v1';
+
+const BetSlipContext = createContext<BetSlipContextValue>({
+  items: [],
+  stakeNaira: 1000,
+  stakeKobo: 100000,
+  combinedOddsScaled: 100,
+  potentialPayoutKobo: 0,
+  isMobileOpen: false,
+  setMobileOpen: () => {},
+  setStakeNaira: () => {},
+  toggleSelection: () => {},
+  removeSelection: () => {},
+  clearSlip: () => {},
+  hasSelection: () => false,
+});
+
+export function BetSlipProvider({ children }: { children: React.ReactNode }) {
+  const { latestOdds } = useSocket();
+  const { user } = useAuth();
+  const [items, setItems] = useState<SlipSelection[]>([]);
+  const [stakeNaira, setStakeNaira] = useState<number>(1000);
+  const [isMobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(SLIP_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as { items?: SlipSelection[]; stakeNaira?: number };
+        if (Array.isArray(parsed.items)) setItems(parsed.items);
+        if (typeof parsed.stakeNaira === 'number') setStakeNaira(parsed.stakeNaira);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Keep odds fresh from WebSocket updates
+  const liveItems = useMemo(
+    () =>
+      items.map((item) => {
+        const upd = latestOdds[item.selectionId];
+        return upd ? { ...item, oddsScaled: upd.newOddsScaled } : item;
+      }),
+    [items, latestOdds],
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SLIP_STORAGE_KEY, JSON.stringify({ items: liveItems, stakeNaira }));
+    } catch {
+      // ignore
+    }
+  }, [liveItems, stakeNaira]);
+
+  useEffect(() => {
+    if (!user) return;
+    const timer = setTimeout(() => {
+      void syncBetSlipToServer(
+        Math.max(0, Math.round(stakeNaira * 100)),
+        liveItems.map((i) => ({
+          eventId: i.eventId,
+          marketId: i.marketId,
+          selectionId: i.selectionId,
+        })),
+      ).catch(() => {});
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [user, liveItems, stakeNaira]);
+
+  const toggleSelection = useCallback((sel: SlipSelection) => {
+    setItems((prev) => {
+      const existsSame = prev.some((i) => i.selectionId === sel.selectionId);
+      if (existsSame) {
+        return prev.filter((i) => i.selectionId !== sel.selectionId);
+      }
+      // Replace any existing selection from the same match
+      const withoutSameEvent = prev.filter((i) => i.eventId !== sel.eventId);
+      return [...withoutSameEvent, sel];
+    });
+  }, []);
+
+  const removeSelection = useCallback((selectionId: string) => {
+    setItems((prev) => prev.filter((i) => i.selectionId !== selectionId));
+  }, []);
+
+  const clearSlip = useCallback(() => {
+    setItems([]);
+  }, []);
+
+  const hasSelection = useCallback(
+    (selectionId: string) => liveItems.some((i) => i.selectionId === selectionId),
+    [liveItems],
+  );
+
+  const stakeKobo = Math.max(0, Math.round(stakeNaira * 100));
+  const combinedOddsScaled = useMemo(
+    () =>
+      liveItems.length > 0
+        ? calculateCombinedOddsScaled(liveItems.map((i) => i.oddsScaled))
+        : 100,
+    [liveItems],
+  );
+
+  const potentialPayoutKobo = useMemo(
+    () =>
+      liveItems.length > 0 && stakeKobo > 0
+        ? Number(
+            calculatePotentialPayoutKobo(
+              BigInt(stakeKobo),
+              liveItems.map((i) => i.oddsScaled),
+            ),
+          )
+        : 0,
+    [liveItems, stakeKobo],
+  );
+
+  return (
+    <BetSlipContext.Provider
+      value={{
+        items: liveItems,
+        stakeNaira,
+        stakeKobo,
+        combinedOddsScaled,
+        potentialPayoutKobo,
+        isMobileOpen,
+        setMobileOpen,
+        setStakeNaira,
+        toggleSelection,
+        removeSelection,
+        clearSlip,
+        hasSelection,
+      }}
+    >
+      {children}
+    </BetSlipContext.Provider>
+  );
+}
+
+export function useBetSlip() {
+  return useContext(BetSlipContext);
+}

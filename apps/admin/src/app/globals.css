@@ -1,0 +1,58 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --icz-navy: #101C35;
+  --icz-navy-deep: #0B1427;
+  --icz-slate: #1E2B43;
+  --icz-slate-light: #273856;
+  --icz-border: #2D3F61;
+  --icz-green: #00E676;
+  --icz-green-hover: #00CC69;
+  --icz-gold: #FFB020;
+  --icz-white: #FFFFFF;
+  --icz-light-bg: #F2F5F8;
+}
+
+body {
+  background-color: var(--icz-navy);
+  color: var(--icz-white);
+  font-family: 'Plus Jakarta Sans', 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@layer components {
+  .icz-card {
+    @apply rounded-2xl border border-[#2D3F61] bg-[#1E2B43] shadow-brand-card;
+  }
+
+  .icz-light-card {
+    @apply rounded-2xl border border-[#D8E1EC] bg-[#F2F5F8] text-[#101C35] shadow-md;
+  }
+
+  .icz-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-[#00E676] px-4 py-2 font-bold text-[#101C35] transition-all duration-150 hover:bg-[#00CC69] disabled:opacity-50;
+  }
+
+  .icz-input {
+    @apply w-full rounded-xl border border-[#2D3F61] bg-[#0B1427] px-3 py-2 text-xs text-white placeholder-slate-400 transition focus:border-[#00E676] focus:outline-none;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--icz-navy-deep);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--icz-border);
+  border-radius: 9999px;
+}

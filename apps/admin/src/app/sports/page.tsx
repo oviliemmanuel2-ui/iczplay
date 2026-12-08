@@ -1,0 +1,297 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { formatOdds } from '@iczplay/shared';
+import { adminFetch, AdminApiError } from '@/services/adminApi';
+
+interface EventRow {
+  id: string;
+  status: string;
+  homeScore: number;
+  awayScore: number;
+  startTime: string;
+  homeTeam: { name: string };
+  awayTeam: { name: string };
+  competition: { name: string };
+  markets: Array<{
+    id: string;
+    name: string;
+    status: string;
+    selections: Array<{ id: string; name: string; oddsScaled: number }>;
+  }>;
+}
+
+export default function AdminSportsPage() {
+  const [events, setEvents] = useState<EventRow[]>([]);
+  const [sports, setSports] = useState<Array<{ id: string; name: string }>>([]);
+  const [comps, setComps] = useState<Array<{ id: string; name: string }>>([]);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const [sportId, setSportId] = useState('');
+  const [competitionId, setCompetitionId] = useState('');
+  const [homeTeamName, setHomeTeamName] = useState('');
+  const [awayTeamName, setAwayTeamName] = useState('');
+  const [startTime, setStartTime] = useState(
+    new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 16),
+  );
+
+  const [settleId, setSettleId] = useState<string | null>(null);
+  const [homeScore, setHomeScore] = useState('2');
+  const [awayScore, setAwayScore] = useState('1');
+  const [settleStatus, setSettleStatus] = useState<'FINISHED' | 'CANCELLED' | 'POSTPONED' | 'ABANDONED'>('FINISHED');
+
+  const load = async () => {
+    const [evts, sps, cms] = await Promise.all([
+      adminFetch<EventRow[]>('/events'),
+      adminFetch<Array<{ id: string; name: string }>>('/sports'),
+      adminFetch<Array<{ id: string; name: string }>>('/competitions'),
+    ]);
+    setEvents(evts);
+    setSports(sps);
+    setComps(cms);
+    if (sps.length && !sportId) setSportId(sps[0].id);
+    if (cms.length && !competitionId) setCompetitionId(cms[0].id);
+  };
+
+  useEffect(() => {
+    void load().catch(() => {});
+  }, []);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await adminFetch('/admin/events', {
+        method: 'POST',
+        body: JSON.stringify({
+          sportId,
+          competitionId,
+          homeTeamName,
+          awayTeamName,
+          startTime: new Date(startTime).toISOString(),
+        }),
+      });
+      setHomeTeamName('');
+      setAwayTeamName('');
+      setMsg('Event created with 1X2 & Over/Under markets');
+      await load();
+    } catch (err) {
+      setMsg(err instanceof AdminApiError ? err.message : 'Failed to create event');
+    }
+  };
+
+  const handleSettle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settleId) return;
+    try {
+      const res = await adminFetch<{ settledBetsCount: number }>(`/admin/events/${settleId}/settle`, {
+        method: 'POST',
+        body: JSON.stringify({
+          status: settleStatus,
+          homeScore: Number(homeScore),
+          awayScore: Number(awayScore),
+        }),
+      });
+      setMsg(`Event settled (${settleStatus})! Automatically settled ${res.settledBetsCount} bet(s).`);
+      setSettleId(null);
+      await load();
+    } catch (err) {
+      setMsg(err instanceof AdminApiError ? err.message : 'Settlement failed');
+    }
+  };
+
+  const toggleMarket = async (marketId: string, curStatus: string) => {
+    const next = curStatus === 'OPEN' ? 'SUSPENDED' : 'OPEN';
+    await adminFetch(`/admin/markets/${marketId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: next }),
+    });
+    setMsg(`Market ${next}`);
+    await load();
+  };
+
+  const editOdds = async (selId: string, curOdds: number) => {
+    const val = prompt('New decimal odds (e.g. 2.15):', formatOdds(curOdds));
+    if (!val) return;
+    const oddsScaled = Math.round(Number(val) * 100);
+    await adminFetch(`/admin/selections/${selId}/odds`, {
+      method: 'PATCH',
+      body: JSON.stringify({ oddsScaled }),
+    });
+    setMsg(`Odds updated to ${formatOdds(oddsScaled)}`);
+    await load();
+  };
+
+  return (
+    <div className="space-y-6">
+      <h1 className="text-2xl font-black text-white">Sports, Odds &amp; Settlement Engine</h1>
+      {msg && (
+        <div className="rounded-xl border border-[#00E676]/40 bg-[#1E2B43] px-3.5 py-2 text-xs font-semibold text-[#00E676]">
+          {msg}
+        </div>
+      )}
+
+      <form
+        onSubmit={handleCreate}
+        className="icz-card p-4 grid grid-cols-1 sm:grid-cols-6 gap-2.5 text-xs items-end"
+      >
+        <div>
+          <label className="text-slate-300 font-semibold">Sport</label>
+          <select
+            value={sportId}
+            onChange={(e) => setSportId(e.target.value)}
+            className="icz-input mt-1"
+          >
+            {sports.map((s) => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="text-slate-300 font-semibold">Competition</label>
+          <select
+            value={competitionId}
+            onChange={(e) => setCompetitionId(e.target.value)}
+            className="icz-input mt-1"
+          >
+            {comps.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="text-slate-300 font-semibold">Home Team</label>
+          <input
+            required
+            value={homeTeamName}
+            onChange={(e) => setHomeTeamName(e.target.value)}
+            className="icz-input mt-1"
+          />
+        </div>
+        <div>
+          <label className="text-slate-300 font-semibold">Away Team</label>
+          <input
+            required
+            value={awayTeamName}
+            onChange={(e) => setAwayTeamName(e.target.value)}
+            className="icz-input mt-1"
+          />
+        </div>
+        <div>
+          <label className="text-slate-300 font-semibold">Kickoff</label>
+          <input
+            type="datetime-local"
+            value={startTime}
+            onChange={(e) => setStartTime(e.target.value)}
+            className="icz-input mt-1"
+          />
+        </div>
+        <button className="icz-btn-primary text-xs py-2.5">+ Create Event</button>
+      </form>
+
+      {settleId && (
+        <form
+          onSubmit={handleSettle}
+          className="rounded-2xl border border-[#FFB020]/50 bg-[#FFB020]/10 p-4 flex flex-wrap items-end gap-3 text-xs"
+        >
+          <div className="font-extrabold text-[#FFB020] w-full">
+            Record Official Result &amp; Run Automatic Settlement
+          </div>
+          <div>
+            <label className="text-slate-200 font-semibold">Final Status</label>
+            <select
+              value={settleStatus}
+              onChange={(e) => setSettleStatus(e.target.value as typeof settleStatus)}
+              className="icz-input mt-1 block w-auto"
+            >
+              <option value="FINISHED">FINISHED</option>
+              <option value="CANCELLED">CANCELLED (Void)</option>
+              <option value="POSTPONED">POSTPONED (Void)</option>
+              <option value="ABANDONED">ABANDONED (Void)</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-200 font-semibold">Home Score</label>
+            <input
+              type="number"
+              min={0}
+              value={homeScore}
+              onChange={(e) => setHomeScore(e.target.value)}
+              className="icz-input mt-1 block w-20"
+            />
+          </div>
+          <div>
+            <label className="text-slate-200 font-semibold">Away Score</label>
+            <input
+              type="number"
+              min={0}
+              value={awayScore}
+              onChange={(e) => setAwayScore(e.target.value)}
+              className="icz-input mt-1 block w-20"
+            />
+          </div>
+          <button className="icz-btn-primary text-xs px-4 py-2">Confirm &amp; Settle Bets</button>
+          <button
+            type="button"
+            onClick={() => setSettleId(null)}
+            className="rounded-xl border border-[#2D3F61] bg-[#101C35] px-3 py-2 text-slate-200"
+          >
+            Cancel
+          </button>
+        </form>
+      )}
+
+      <div className="space-y-3">
+        {events.map((evt) => (
+          <div key={evt.id} className="icz-card p-4 text-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="font-extrabold text-white text-sm">
+                  {evt.homeTeam.name} vs {evt.awayTeam.name}
+                </span>
+                <span className="ml-2 text-slate-300">
+                  ({evt.competition.name}) · {evt.status} · Score {evt.homeScore}:{evt.awayScore}
+                </span>
+              </div>
+              <button
+                onClick={() => setSettleId(evt.id)}
+                className="rounded-xl bg-[#FFB020] px-3.5 py-1.5 font-extrabold text-[#101C35] hover:brightness-105"
+              >
+                Settle Event
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {evt.markets.map((m) => (
+                <div key={m.id} className="rounded-xl border border-[#2D3F61] bg-[#101C35] p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-white">{m.name}</span>
+                    <button
+                      onClick={() => void toggleMarket(m.id, m.status)}
+                      className={`rounded-lg px-2 py-0.5 text-[10px] font-extrabold ${
+                        m.status === 'OPEN'
+                          ? 'bg-[#00E676]/20 text-[#00E676]'
+                          : 'bg-red-500/20 text-red-300'
+                      }`}
+                    >
+                      {m.status} (Toggle)
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {m.selections.map((s) => (
+                      <button
+                        key={s.id}
+                        onClick={() => void editOdds(s.id, s.oddsScaled)}
+                        className="rounded-lg border border-[#2D3F61] bg-[#0B1427] px-2.5 py-1 text-[11px] hover:border-[#00E676] transition"
+                      >
+                        {s.name}: <span className="font-extrabold text-[#00E676]">{formatOdds(s.oddsScaled)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
