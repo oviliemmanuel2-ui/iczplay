@@ -53,7 +53,9 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
   const [marketStatuses, setMarketStatuses] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (process.env.NEXT_PUBLIC_WS_ENABLED === 'false') {
+    const isServerlessVercel =
+      process.env.NEXT_PUBLIC_WS_ENABLED !== 'true' && WS_URL.includes('.vercel.app');
+    if (process.env.NEXT_PUBLIC_WS_ENABLED === 'false' || isServerlessVercel) {
       setSocket(null);
       setConnected(false);
       return;

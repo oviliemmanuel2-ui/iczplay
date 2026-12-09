@@ -96,7 +96,11 @@ export function MatchCard({ event }: { event: SportEvent }) {
             ) : null}
           </div>
           <div className="mt-3 inline-flex items-center gap-1 text-[11px] font-semibold text-[#00E676] group-hover:underline">
-            <span>+{event._count?.markets ?? event.markets.length} betting markets</span>
+            <span>
+              {(event._count?.markets ?? event.markets.length) > 0
+                ? `+${event._count?.markets ?? event.markets.length} betting markets`
+                : 'View match details'}
+            </span>
             <ChevronRight className="h-3.5 w-3.5" />
           </div>
         </Link>

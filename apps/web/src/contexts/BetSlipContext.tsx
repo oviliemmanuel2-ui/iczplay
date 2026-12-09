@@ -32,6 +32,7 @@ interface BetSlipContextValue {
   setStakeNaira: (amount: number) => void;
   toggleSelection: (sel: SlipSelection) => void;
   removeSelection: (selectionId: string) => void;
+  updateSelectionOdds: (updates: Record<string, number>) => void;
   clearSlip: () => void;
   hasSelection: (selectionId: string) => boolean;
 }
@@ -49,6 +50,7 @@ const BetSlipContext = createContext<BetSlipContextValue>({
   setStakeNaira: () => {},
   toggleSelection: () => {},
   removeSelection: () => {},
+  updateSelectionOdds: () => {},
   clearSlip: () => {},
   hasSelection: () => false,
 });
@@ -131,6 +133,16 @@ export function BetSlipProvider({ children }: { children: React.ReactNode }) {
     setItems((prev) => prev.filter((i) => i.selectionId !== selectionId));
   }, []);
 
+  const updateSelectionOdds = useCallback((updates: Record<string, number>) => {
+    setItems((prev) =>
+      prev.map((item) =>
+        updates[item.selectionId] !== undefined
+          ? { ...item, oddsScaled: updates[item.selectionId] }
+          : item,
+      ),
+    );
+  }, []);
+
   const clearSlip = useCallback(() => {
     setItems([]);
   }, []);
@@ -173,6 +185,7 @@ export function BetSlipProvider({ children }: { children: React.ReactNode }) {
         setStakeNaira,
         toggleSelection,
         removeSelection,
+        updateSelectionOdds,
         clearSlip,
         hasSelection,
       }}

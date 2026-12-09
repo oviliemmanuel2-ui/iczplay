@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Trash2, X, AlertCircle, CheckCircle2, Receipt, Loader2, Sparkles } from 'lucide-react';
-import { formatOdds } from '@iczplay/shared';
+import { calculatePotentialPayoutKobo, formatOdds } from '@iczplay/shared';
 import { useBetSlip } from '@/contexts/BetSlipContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLocale } from '@/contexts/LocaleContext';
@@ -23,6 +23,7 @@ export function BetSlip() {
     setMobileOpen,
     setStakeNaira,
     removeSelection,
+    updateSelectionOdds,
     clearSlip,
   } = useBetSlip();
   const { user, updateWallet } = useAuth();
@@ -31,15 +32,32 @@ export function BetSlip() {
   const quickStakes = currencyConfig.quickStakesMajor || [5, 10, 25, 50, 100];
   const minStakeMinor = currencyConfig.minStakeMinor || 100;
 
-  const [acceptOddsChanges, setAcceptOddsChanges] = useState(true);
+  const [betMode, setBetMode] = useState<'ACCUMULATOR' | 'SINGLES'>('ACCUMULATOR');
+  const [acceptOddsChanges, setAcceptOddsChanges] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [placedRef, setPlacedRef] = useState<string | null>(null);
   const [validationIssues, setValidationIssues] = useState<string[]>([]);
+  const [pendingOddsChanges, setPendingOddsChanges] = useState<
+    Array<{ selectionId: string; previous: number; current: number }>
+  >([]);
+
+  const effectiveMode = items.length <= 1 ? 'ACCUMULATOR' : betMode;
+
+  const singlesPotentialPayoutKobo = useMemo(() => {
+    if (items.length === 0 || stakeKobo <= 0) return 0;
+    const perStake = BigInt(stakeKobo);
+    let total = 0n;
+    for (const item of items) {
+      total += calculatePotentialPayoutKobo(perStake, [item.oddsScaled]);
+    }
+    return Number(total);
+  }, [items, stakeKobo]);
 
   useEffect(() => {
     if (items.length === 0) {
       setValidationIssues([]);
+      setPendingOddsChanges([]);
       setErrorMsg(null);
       return;
     }
@@ -53,11 +71,25 @@ export function BetSlip() {
         })),
         stakeKobo,
       )
-        .then((res) => setValidationIssues(res.issues))
+        .then((res) => {
+          setValidationIssues(res.issues);
+          setPendingOddsChanges(res.hasOddsChanges ? res.oddsChanges : []);
+        })
         .catch(() => {});
     }, 300);
     return () => clearTimeout(timer);
   }, [items, stakeKobo]);
+
+  const handleAcceptOddsUpdates = () => {
+    if (pendingOddsChanges.length === 0) return;
+    const updates: Record<string, number> = {};
+    for (const chg of pendingOddsChanges) {
+      updates[chg.selectionId] = chg.current;
+    }
+    updateSelectionOdds(updates);
+    setPendingOddsChanges([]);
+    setErrorMsg(null);
+  };
 
   const handlePlaceBet = async () => {
     setErrorMsg(null);
@@ -71,6 +103,10 @@ export function BetSlip() {
       return;
     }
     if (items.length === 0) return;
+    if (!acceptOddsChanges && pendingOddsChanges.length > 0) {
+      setErrorMsg('Please accept the updated odds before placing your bet.');
+      return;
+    }
     if (stakeKobo < minStakeMinor) {
       setErrorMsg(`Minimum stake is ${formatAmount(minStakeMinor, user.wallet?.currency || currency)}.`);
       return;
@@ -78,32 +114,74 @@ export function BetSlip() {
 
     setSubmitting(true);
     try {
-      const idempotencyKey =
+      const makeKey = (suffix = '') =>
         typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `slip-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          ? `${crypto.randomUUID()}${suffix}`
+          : `slip-${Date.now()}-${Math.random().toString(36).slice(2)}${suffix}`;
 
-      const res = await placeBet({
-        idempotencyKey,
-        stakeKobo,
-        betType: items.length === 1 ? 'SINGLE' : 'ACCUMULATOR',
-        acceptOddsChanges,
-        selections: items.map((i) => ({
-          eventId: i.eventId,
-          marketId: i.marketId,
-          selectionId: i.selectionId,
-          expectedOddsScaled: i.oddsScaled,
-        })),
-      });
+      if (effectiveMode === 'SINGLES' && items.length >= 2) {
+        const refs: string[] = [];
+        for (let idx = 0; idx < items.length; idx++) {
+          const item = items[idx];
+          const res = await placeBet({
+            idempotencyKey: makeKey(`-${idx}`),
+            stakeKobo,
+            betType: 'SINGLE',
+            acceptOddsChanges,
+            selections: [
+              {
+                eventId: item.eventId,
+                marketId: item.marketId,
+                selectionId: item.selectionId,
+                expectedOddsScaled: item.oddsScaled,
+              },
+            ],
+          });
+          if (res.wallet) {
+            updateWallet(res.wallet as WalletSummary);
+          }
+          refs.push(res.bet.reference);
+          removeSelection(item.selectionId);
+        }
+        setPlacedRef(refs.join(', '));
+        pushToast('Single Bets Placed!', `${refs.length} tickets accepted.`, 'success');
+      } else {
+        const res = await placeBet({
+          idempotencyKey: makeKey(),
+          stakeKobo,
+          betType: items.length === 1 ? 'SINGLE' : 'ACCUMULATOR',
+          acceptOddsChanges,
+          selections: items.map((i) => ({
+            eventId: i.eventId,
+            marketId: i.marketId,
+            selectionId: i.selectionId,
+            expectedOddsScaled: i.oddsScaled,
+          })),
+        });
 
-      if (res.wallet) {
-        updateWallet(res.wallet as WalletSummary);
+        if (res.wallet) {
+          updateWallet(res.wallet as WalletSummary);
+        }
+        setPlacedRef(res.bet.reference);
+        clearSlip();
+        pushToast('Bet Placed!', `Ticket ${res.bet.reference} accepted.`, 'success');
       }
-      setPlacedRef(res.bet.reference);
-      clearSlip();
-      pushToast('Bet Placed!', `Ticket ${res.bet.reference} accepted.`, 'success');
     } catch (err) {
       if (err instanceof ApiError) {
+        if (err.status === 409 && Array.isArray(err.data?.oddsChanges)) {
+          const rawChanges = err.data.oddsChanges as Array<{
+            selectionId: string;
+            expected: number;
+            current: number;
+          }>;
+          setPendingOddsChanges(
+            rawChanges.map((c) => ({
+              selectionId: c.selectionId,
+              previous: c.expected,
+              current: c.current,
+            })),
+          );
+        }
         setErrorMsg(err.message);
       } else {
         setErrorMsg('Failed to place bet. Please try again.');
@@ -169,10 +247,36 @@ export function BetSlip() {
         </div>
       ) : (
         <div className="p-4 space-y-3.5">
-          <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFB020]/15 px-3 py-1 text-[11px] font-bold text-[#FFB020] border border-[#FFB020]/35">
-            {items.length > 1 && <Sparkles className="h-3.5 w-3.5" />}
-            {items.length === 1 ? 'Single Bet' : `Accumulator (${items.length} Legs)`}
-          </div>
+          {items.length <= 1 ? (
+            <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFB020]/15 px-3 py-1 text-[11px] font-bold text-[#FFB020] border border-[#FFB020]/35">
+              Single Bet
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#101C35] p-1 border border-[#2D3F61]">
+              <button
+                type="button"
+                onClick={() => setBetMode('ACCUMULATOR')}
+                className={`rounded-lg py-1.5 text-[11px] font-bold transition flex items-center justify-center gap-1 ${
+                  betMode === 'ACCUMULATOR'
+                    ? 'bg-[#00E676] text-[#101C35]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Sparkles className="h-3 w-3" /> Accumulator ({items.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setBetMode('SINGLES')}
+                className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
+                  betMode === 'SINGLES'
+                    ? 'bg-[#00E676] text-[#101C35]'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Singles ({items.length}x)
+              </button>
+            </div>
+          )}
 
           <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
             {items.map((item) => (
@@ -214,10 +318,41 @@ export function BetSlip() {
             </div>
           )}
 
+          {pendingOddsChanges.length > 0 && !acceptOddsChanges && (
+            <div className="rounded-xl border border-[#FFB020]/50 bg-[#FFB020]/15 p-3 text-xs text-amber-100 space-y-2">
+              <div className="font-bold text-[#FFB020]">Odds Updated — Confirmation Required</div>
+              <div className="space-y-1 text-[11px]">
+                {pendingOddsChanges.map((chg) => {
+                  const sel = items.find((i) => i.selectionId === chg.selectionId);
+                  return (
+                    <div key={chg.selectionId} className="flex justify-between gap-2">
+                      <span className="truncate text-slate-200">
+                        {sel?.selectionName || chg.selectionId}
+                      </span>
+                      <span className="font-bold tabular-nums shrink-0 text-white">
+                        {formatOdds(chg.previous)} →{' '}
+                        <span className="text-[#00E676]">{formatOdds(chg.current)}</span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={handleAcceptOddsUpdates}
+                className="w-full rounded-lg bg-[#FFB020] px-3 py-1.5 text-[11px] font-extrabold text-[#101C35] hover:opacity-90 transition"
+              >
+                Accept Updated Odds
+              </button>
+            </div>
+          )}
+
           <div className="space-y-2.5 pt-2 border-t border-[#2D3F61]">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-200">
-                Stake ({user?.wallet?.currency || currency})
+                {effectiveMode === 'SINGLES' && items.length >= 2
+                  ? `Stake per Single (${user?.wallet?.currency || currency})`
+                  : `Stake (${user?.wallet?.currency || currency})`}
               </span>
               <input
                 type="number"
@@ -253,16 +388,30 @@ export function BetSlip() {
             </label>
 
             <div className="rounded-xl border border-[#2D3F61] bg-[#101C35] p-3.5 space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-300">Combined Odds</span>
-                <span className="font-extrabold text-[#FFB020] tabular-nums">
-                  {formatOdds(combinedOddsScaled)}
-                </span>
-              </div>
+              {effectiveMode === 'SINGLES' && items.length >= 2 ? (
+                <div className="flex justify-between">
+                  <span className="text-slate-300">Total Stake ({items.length} Singles)</span>
+                  <span className="font-extrabold text-[#FFB020] tabular-nums">
+                    {formatAmount(stakeKobo * items.length, user?.wallet?.currency)}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex justify-between">
+                  <span className="text-slate-300">Combined Odds</span>
+                  <span className="font-extrabold text-[#FFB020] tabular-nums">
+                    {formatOdds(combinedOddsScaled)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between text-sm items-baseline">
                 <span className="text-white font-semibold">Potential Return</span>
                 <span className="font-black text-base text-[#00E676] tabular-nums">
-                  {formatAmount(potentialPayoutKobo, user?.wallet?.currency)}
+                  {formatAmount(
+                    effectiveMode === 'SINGLES' && items.length >= 2
+                      ? singlesPotentialPayoutKobo
+                      : potentialPayoutKobo,
+                    user?.wallet?.currency,
+                  )}
                 </span>
               </div>
             </div>
@@ -279,6 +428,7 @@ export function BetSlip() {
                 disabled={
                   submitting ||
                   validationIssues.length > 0 ||
+                  (!acceptOddsChanges && pendingOddsChanges.length > 0) ||
                   stakeKobo < minStakeMinor ||
                   isJurisdictionRestricted
                 }
@@ -286,7 +436,11 @@ export function BetSlip() {
                 className="icz-btn-primary w-full py-3 text-sm"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                {submitting ? 'Validating & Placing Bet...' : 'Place Demo Bet'}
+                {submitting
+                  ? 'Validating & Placing Bet...'
+                  : effectiveMode === 'SINGLES' && items.length >= 2
+                    ? `Place ${items.length} Single Bets`
+                    : 'Place Demo Bet'}
               </button>
             ) : (
               <Link
