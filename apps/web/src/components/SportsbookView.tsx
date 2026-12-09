@@ -77,6 +77,7 @@ export function SportsbookView({
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [metadataError, setMetadataError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
   const calendarDays = useMemo(() => {
@@ -97,55 +98,68 @@ export function SportsbookView({
   }, []);
 
   useEffect(() => {
-    void fetchSports().then(setSports).catch(() => {});
+    void fetchSports()
+      .then((list) => {
+        setSports(list);
+        setMetadataError(null);
+      })
+      .catch((err) => {
+        setMetadataError(err instanceof Error ? err.message : 'Failed to load sports categories.');
+      });
     void fetchSportsbookStatus().then(setStatusInfo).catch(() => {});
-  }, []);
+  }, [refreshTick]);
 
   useEffect(() => {
     void fetchCompetitions(selectedSport || undefined, selectedRegion || undefined)
       .then(setCompetitions)
-      .catch(() => {});
-  }, [selectedSport, selectedRegion]);
+      .catch(() => setCompetitions([]));
+  }, [selectedSport, selectedRegion, refreshTick]);
 
-  const loadEvents = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const tzOffset = new Date().getTimezoneOffset();
-      const data = await fetchEvents({
-        sport: selectedSport || undefined,
-        competition: selectedComp || undefined,
-        region: selectedRegion || undefined,
-        date: selectedDate || undefined,
-        tzOffset,
-        timeframe: selectedDate ? undefined : timeframe === 'all' ? undefined : timeframe,
-        search: search.trim() || undefined,
-      });
-      setEvents(data);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to load sportsbook events. Please check your connection and retry.',
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedSport, selectedComp, selectedRegion, selectedDate, timeframe, search]);
+  const loadEvents = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const tzOffset = new Date().getTimezoneOffset();
+        const data = await fetchEvents({
+          sport: selectedSport || undefined,
+          competition: selectedComp || undefined,
+          region: selectedRegion || undefined,
+          date: selectedDate || undefined,
+          tzOffset,
+          timeframe: selectedDate ? undefined : timeframe === 'all' ? undefined : timeframe,
+          search: search.trim() || undefined,
+        });
+        setEvents(data);
+      } catch (err) {
+        if (!silent) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to load sportsbook events. Please check your connection and retry.',
+          );
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [selectedSport, selectedComp, selectedRegion, selectedDate, timeframe, search],
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      void loadEvents();
+      void loadEvents(false);
     }, 150);
     return () => clearTimeout(timer);
   }, [loadEvents, refreshTick]);
 
-  // Auto-refresh live feed every 15s when viewing Live Match Centre
+  // Auto-refresh live feed every 20s on Live Match Centre, every 45s on All/Today views
   useEffect(() => {
-    if (timeframe !== 'live') return;
+    if (timeframe !== 'live' && timeframe !== 'all' && timeframe !== 'today') return;
+    const intervalMs = timeframe === 'live' ? 20000 : 45000;
     const poll = setInterval(() => {
-      void loadEvents();
-    }, 15000);
+      void loadEvents(true);
+    }, intervalMs);
     return () => clearInterval(poll);
   }, [timeframe, loadEvents]);
 
@@ -271,7 +285,20 @@ export function SportsbookView({
           </div>
         )}
 
-        {statusInfo && !statusInfo.providersConfigured && (
+        {metadataError && (
+          <div className="rounded-2xl border border-red-400/40 bg-red-500/10 p-3.5 text-xs text-red-200 flex items-center justify-between gap-3">
+            <span>{metadataError}</span>
+            <button
+              type="button"
+              onClick={() => setRefreshTick((t) => t + 1)}
+              className="shrink-0 rounded-lg border border-red-400/40 px-2.5 py-1 font-semibold hover:bg-red-500/20 transition"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {statusInfo && !statusInfo.providersConfigured ? (
           <div className="rounded-2xl border border-[#FFB020]/40 bg-[#FFB020]/10 p-4 text-xs text-amber-100 flex items-start gap-2.5">
             <AlertTriangle className="h-4 w-4 text-[#FFB020] shrink-0 mt-0.5" />
             <div>
@@ -279,7 +306,20 @@ export function SportsbookView({
               <p className="mt-0.5 text-slate-200 leading-relaxed">{statusInfo.message}</p>
             </div>
           </div>
-        )}
+        ) : statusInfo && statusInfo.databaseConnected === false ? (
+          <div className="rounded-2xl border border-[#FFB020]/40 bg-[#FFB020]/10 p-4 text-xs text-amber-100 flex items-start gap-2.5">
+            <AlertTriangle className="h-4 w-4 text-[#FFB020] shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold text-[#FFB020]">
+                Live Sports Feed Active (MySQL Setup Pending)
+              </div>
+              <p className="mt-0.5 text-slate-200 leading-relaxed">
+                Real fixtures &amp; scores are streaming live; connect MySQL DATABASE_URL on the
+                backend to enable accounts, wallets, and bet placement.
+              </p>
+            </div>
+          </div>
+        ) : null}
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>

@@ -64,10 +64,15 @@ export interface CompetitionCategory {
 }
 
 export interface SportsbookStatusResponse {
+  databaseConnected?: boolean;
+  databaseMessage?: string | null;
+  dataSourceMode?: string;
   sportsCount: number;
   liveCount: number;
   upcomingCount: number;
+  completedCount?: number;
   providersConfigured: boolean;
+  licensedOddsConfigured?: boolean;
   configuredProviders: Array<{ code: string; name: string }>;
   message: string;
 }
@@ -117,5 +122,5 @@ export async function fetchEvents(params: {
 }
 
 export async function fetchEventDetail(id: string) {
-  return apiFetch<SportEvent>(`/events/${id}`);
+  return apiFetch<SportEvent>(`/events/${encodeURIComponent(id)}`);
 }

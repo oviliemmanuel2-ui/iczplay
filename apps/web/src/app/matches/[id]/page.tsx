@@ -36,6 +36,17 @@ export default function MatchDetailPage() {
 
   const liveScore = event ? latestScores[event.id] : undefined;
   const status = liveScore?.status || event?.status;
+
+  useEffect(() => {
+    if (!eventId || status !== 'LIVE') return;
+    const poll = setInterval(() => {
+      void fetchEventDetail(eventId)
+        .then(setEvent)
+        .catch(() => {});
+    }, 20000);
+    return () => clearInterval(poll);
+  }, [eventId, status]);
+
   const homeScore = liveScore ? liveScore.homeScore : event?.homeScore ?? 0;
   const awayScore = liveScore ? liveScore.awayScore : event?.awayScore ?? 0;
   const matchMinute = liveScore ? liveScore.matchMinute : event?.matchMinute;
@@ -108,28 +119,37 @@ export default function MatchDetailPage() {
                 </div>
               </div>
 
-              {stats && (
-                <div className="mt-5 grid grid-cols-3 gap-3 border-t border-[#2D3F61] pt-4 text-center text-xs">
-                  <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
-                    <div className="text-slate-300">Possession</div>
-                    <div className="font-extrabold text-[#00E676] mt-1 tabular-nums">
-                      {stats.possessionHome}% - {stats.possessionAway}%
-                    </div>
+              {stats &&
+                (stats.possessionHome !== undefined ||
+                  stats.shotsOnTargetHome !== undefined ||
+                  stats.cornersHome !== undefined) && (
+                  <div className="mt-5 grid grid-cols-3 gap-3 border-t border-[#2D3F61] pt-4 text-center text-xs">
+                    {stats.possessionHome !== undefined && (
+                      <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+                        <div className="text-slate-300">Possession</div>
+                        <div className="font-extrabold text-[#00E676] mt-1 tabular-nums">
+                          {stats.possessionHome}% - {stats.possessionAway}%
+                        </div>
+                      </div>
+                    )}
+                    {stats.shotsOnTargetHome !== undefined && (
+                      <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+                        <div className="text-slate-300">Shots on Target</div>
+                        <div className="font-extrabold text-white mt-1 tabular-nums">
+                          {stats.shotsOnTargetHome} - {stats.shotsOnTargetAway}
+                        </div>
+                      </div>
+                    )}
+                    {stats.cornersHome !== undefined && (
+                      <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+                        <div className="text-slate-300">Corners</div>
+                        <div className="font-extrabold text-[#FFB020] mt-1 tabular-nums">
+                          {stats.cornersHome} - {stats.cornersAway}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
-                    <div className="text-slate-300">Shots on Target</div>
-                    <div className="font-extrabold text-white mt-1 tabular-nums">
-                      {stats.shotsOnTargetHome} - {stats.shotsOnTargetAway}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
-                    <div className="text-slate-300">Corners</div>
-                    <div className="font-extrabold text-[#FFB020] mt-1 tabular-nums">
-                      {stats.cornersHome} - {stats.cornersAway}
-                    </div>
-                  </div>
-                </div>
-              )}
+                )}
             </div>
 
             <div className="space-y-4">

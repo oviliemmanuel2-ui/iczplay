@@ -101,7 +101,7 @@ export function MatchCard({ event }: { event: SportEvent }) {
           </div>
         </Link>
 
-        {mainMarket && (
+        {mainMarket ? (
           <div
             className={`grid ${
               mainMarket.selections.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
@@ -122,6 +122,18 @@ export function MatchCard({ event }: { event: SportEvent }) {
                 selectionStatus={sel.status}
               />
             ))}
+          </div>
+        ) : (
+          <div className="shrink-0 flex items-center justify-end md:min-w-[160px]">
+            <span
+              className={`rounded-xl border px-3 py-2 text-xs font-bold ${
+                isFinished
+                  ? 'border-[#00E676]/40 bg-[#00E676]/10 text-[#00E676]'
+                  : 'border-[#FFB020]/35 bg-[#101C35] text-[#FFB020]'
+              }`}
+            >
+              {isFinished ? 'Final Result' : 'Odds Pending'}
+            </span>
           </div>
         )}
       </div>

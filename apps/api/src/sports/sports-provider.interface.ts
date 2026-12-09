@@ -84,6 +84,6 @@ export interface ISportsDataProvider {
   readonly name: string;
   isConfigured(): boolean;
   checkHealth(): Promise<ProviderHealthStatus>;
-  fetchFixturesAndOdds(sportSlug?: string): Promise<ProviderSyncResult>;
+  fetchFixturesAndOdds(sportSlug?: string, dateIso?: string): Promise<ProviderSyncResult>;
   syncOdds(): Promise<NormalizedOddsUpdate[]>;
 }

@@ -18,23 +18,37 @@ export class SportsController {
 
   @Get('sports/status')
   async getSportsbookStatus() {
-    const [sportsCount, liveCount, upcomingCount, providers] = await Promise.all([
-      this.sportsService.countActiveSports(),
-      this.sportsService.countEventsByStatus('LIVE'),
-      this.sportsService.countEventsByStatus('UPCOMING'),
-      this.sportsSyncService.getProvidersSummary(),
-    ]);
+    const [dbStatus, sportsCount, liveCount, upcomingCount, completedCount, providers] =
+      await Promise.all([
+        this.sportsService.checkDatabaseStatus(),
+        this.sportsService.countActiveSports(),
+        this.sportsService.countEventsByStatus('LIVE'),
+        this.sportsService.countEventsByStatus('UPCOMING'),
+        this.sportsService.countEventsByStatus('FINISHED'),
+        this.sportsSyncService.getProvidersSummary(),
+      ]);
+
+    const licensedOddsConfigured = Boolean(
+      (process.env.THE_ODDS_API_KEY || '').trim() || (process.env.API_SPORTS_KEY || '').trim(),
+    );
 
     return {
+      databaseConnected: dbStatus.connected,
+      databaseMessage: dbStatus.connected ? null : dbStatus.message,
+      dataSourceMode: dbStatus.connected ? 'MYSQL_SYNCED' : 'LIVE_PROVIDER_DIRECT',
       sportsCount,
       liveCount,
       upcomingCount,
+      completedCount,
       providersConfigured: providers.configuredCount > 0,
+      licensedOddsConfigured,
       configuredProviders: providers.configuredProviders,
       message:
         providers.configuredCount > 0
-          ? 'External sports data provider feeds connected.'
-          : 'No external sports data provider API key is configured yet (THE_ODDS_API_KEY / API_SPORTS_KEY). Real fixtures and live odds appear once connected and synced.',
+          ? dbStatus.connected
+            ? 'External sports data provider feeds connected and synced with MySQL.'
+            : 'Live external sports data feed active (direct provider stream while MySQL setup is pending).'
+          : 'No external sports data provider is enabled yet (ESPN_FEED_ENABLED / THE_ODDS_API_KEY / API_SPORTS_KEY). Real fixtures and live odds appear once connected.',
     };
   }
 

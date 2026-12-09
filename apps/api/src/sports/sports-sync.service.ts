@@ -1,13 +1,71 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { INTERNATIONAL_SPORTS_CATALOG } from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { CacheService } from '../common/cache.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
-import { ApiSportsAdapter, TheOddsApiAdapter } from './sports-providers';
+import {
+  ApiSportsAdapter,
+  EspnPublicSportsAdapter,
+  TheOddsApiAdapter,
+} from './sports-providers';
 import {
   ISportsDataProvider,
   NormalizedEvent,
   ProviderHealthStatus,
 } from './sports-provider.interface';
+
+export interface LiveSnapshotEvent {
+  id: string;
+  externalRef: string;
+  sportId: string;
+  competitionId: string;
+  startTime: string;
+  status: 'UPCOMING' | 'LIVE' | 'FINISHED' | 'CANCELLED' | 'POSTPONED' | 'ABANDONED';
+  homeScore: number;
+  awayScore: number;
+  matchMinute: number | null;
+  period: string | null;
+  isFeatured: boolean;
+  providerCode: string | null;
+  lastSyncedAt: string | null;
+  isSimulated: boolean;
+  statsJson: string | null;
+  sport: {
+    id: string;
+    slug: string;
+    name: string;
+    icon: string;
+    displayOrder: number;
+  };
+  competition: {
+    id: string;
+    slug: string;
+    name: string;
+    country: string;
+    region: string;
+    isFeatured: boolean;
+  };
+  homeTeam: { id: string; name: string; shortName: string };
+  awayTeam: { id: string; name: string; shortName: string };
+  markets: Array<{
+    id: string;
+    eventId: string;
+    type: string;
+    name: string;
+    line: string | null;
+    status: string;
+    isMain: boolean;
+    selections: Array<{
+      id: string;
+      marketId: string;
+      code: string;
+      name: string;
+      oddsScaled: number;
+      status: string;
+    }>;
+  }>;
+  _count: { markets: number };
+}
 
 function makeShortName(name: string): string {
   const cleaned = name.replace(/[^A-Za-z0-9 ]/g, '').trim();
@@ -18,13 +76,28 @@ function makeShortName(name: string): string {
   return cleaned.slice(0, 3).toUpperCase() || 'TM';
 }
 
+function slugifyId(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'item';
+}
+
+function normalizeTeamMatchKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
 @Injectable()
 export class SportsSyncService {
   private readonly logger = new Logger(SportsSyncService.name);
   private readonly providers: ISportsDataProvider[] = [
     new TheOddsApiAdapter(),
     new ApiSportsAdapter(),
+    new EspnPublicSportsAdapter(),
   ];
+  private readonly inFlightSnapshots = new Map<string, Promise<LiveSnapshotEvent[]>>();
+  private readonly dbSyncInFlight = new Map<string, Promise<void>>();
+  private readonly lastDbSyncByKey = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -34,6 +107,200 @@ export class SportsSyncService {
 
   getRegisteredProviders(): ISportsDataProvider[] {
     return this.providers;
+  }
+
+  private toSnapshotEvent(evt: NormalizedEvent): LiveSnapshotEvent {
+    const sportMeta = INTERNATIONAL_SPORTS_CATALOG.find((s) => s.slug === evt.sportSlug) || {
+      slug: evt.sportSlug,
+      name: evt.sportSlug
+        .split('-')
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' '),
+      icon: '🏆',
+      displayOrder: 50,
+    };
+
+    const eventId = evt.externalRef;
+    const syncedIso = new Date().toISOString();
+
+    return {
+      id: eventId,
+      externalRef: evt.externalRef,
+      sportId: `sport_${sportMeta.slug}`,
+      competitionId: `comp_${evt.competition.slug}`,
+      startTime: evt.startTime.toISOString(),
+      status: evt.status,
+      homeScore: evt.homeScore,
+      awayScore: evt.awayScore,
+      matchMinute: evt.matchMinute ?? null,
+      period: evt.period ?? null,
+      isFeatured: Boolean(evt.isFeatured),
+      providerCode: evt.providerCode,
+      lastSyncedAt: syncedIso,
+      isSimulated: false,
+      statsJson: evt.statsJson ?? null,
+      sport: {
+        id: `sport_${sportMeta.slug}`,
+        slug: sportMeta.slug,
+        name: sportMeta.name,
+        icon: sportMeta.icon,
+        displayOrder: sportMeta.displayOrder,
+      },
+      competition: {
+        id: `comp_${evt.competition.slug}`,
+        slug: evt.competition.slug,
+        name: evt.competition.name,
+        country: evt.competition.country,
+        region: evt.competition.region,
+        isFeatured: Boolean(evt.competition.isFeatured),
+      },
+      homeTeam: {
+        id: `team_${slugifyId(evt.homeTeamName)}`,
+        name: evt.homeTeamName,
+        shortName: makeShortName(evt.homeTeamName),
+      },
+      awayTeam: {
+        id: `team_${slugifyId(evt.awayTeamName)}`,
+        name: evt.awayTeamName,
+        shortName: makeShortName(evt.awayTeamName),
+      },
+      markets: evt.markets.map((m, mIdx) => {
+        const marketId = `${eventId}_mkt_${mIdx}_${m.type}`;
+        return {
+          id: marketId,
+          eventId,
+          type: m.type,
+          name: m.name,
+          line: m.line ?? null,
+          status: m.status || 'OPEN',
+          isMain: m.isMain,
+          selections: m.selections.map((s) => ({
+            id: `${marketId}_sel_${s.code}`,
+            marketId,
+            code: s.code,
+            name: s.name,
+            oddsScaled: s.oddsScaled,
+            status: s.status || 'ACTIVE',
+          })),
+        };
+      }),
+      _count: { markets: evt.markets.length },
+    };
+  }
+
+  async getLiveProviderSnapshot(opts?: {
+    sportSlug?: string;
+    date?: string;
+  }): Promise<LiveSnapshotEvent[]> {
+    const sportKey = opts?.sportSlug || 'all';
+    const dateKey = opts?.date || 'default';
+    const cacheKey = `live-snapshot:${sportKey}:${dateKey}`;
+    const cached = this.cache.get<LiveSnapshotEvent[]>(cacheKey);
+    if (cached) return cached;
+
+    const existingFlight = this.inFlightSnapshots.get(cacheKey);
+    if (existingFlight) return existingFlight;
+
+    const loadPromise = (async () => {
+      try {
+        const activeProviders = this.providers.filter((p) => p.isConfigured());
+        const settledResults = await Promise.allSettled(
+          activeProviders.map((provider) =>
+            provider.fetchFixturesAndOdds(opts?.sportSlug, opts?.date),
+          ),
+        );
+
+        const merged = new Map<string, NormalizedEvent>();
+        for (const result of settledResults) {
+          if (result.status !== 'fulfilled') continue;
+          if (result.value.error) {
+            this.logger.warn(
+              `Provider ${result.value.providerCode} returned error: ${result.value.error}`,
+            );
+          }
+
+          for (const evt of result.value.events) {
+            const dayKey = evt.startTime.toISOString().slice(0, 10);
+            const dedupKey = `${evt.sportSlug}|${normalizeTeamMatchKey(
+              evt.homeTeamName,
+            )}|${normalizeTeamMatchKey(evt.awayTeamName)}|${dayKey}`;
+
+            const existing = merged.get(dedupKey);
+            if (!existing) {
+              merged.set(dedupKey, evt);
+              continue;
+            }
+
+            if (existing.markets.length === 0 && evt.markets.length > 0) {
+              existing.markets = evt.markets;
+            }
+            if (evt.status === 'LIVE' && existing.status !== 'LIVE') {
+              existing.status = 'LIVE';
+              existing.homeScore = evt.homeScore;
+              existing.awayScore = evt.awayScore;
+              existing.matchMinute = evt.matchMinute ?? existing.matchMinute;
+              existing.period = evt.period ?? existing.period;
+            } else if (
+              existing.status === 'LIVE' &&
+              evt.status === 'LIVE' &&
+              evt.matchMinute !== null &&
+              evt.matchMinute !== undefined
+            ) {
+              existing.homeScore = evt.homeScore;
+              existing.awayScore = evt.awayScore;
+              existing.matchMinute = evt.matchMinute;
+              existing.period = evt.period ?? existing.period;
+            }
+          }
+        }
+
+        const snapshots = Array.from(merged.values()).map((e) => this.toSnapshotEvent(e));
+        const ttlMs = opts?.sportSlug || opts?.date ? 30_000 : 60_000;
+        this.cache.set(cacheKey, snapshots, ttlMs);
+        return snapshots;
+      } finally {
+        this.inFlightSnapshots.delete(cacheKey);
+      }
+    })();
+
+    this.inFlightSnapshots.set(cacheKey, loadPromise);
+    return loadPromise;
+  }
+
+  async findLiveSnapshotEventById(id: string): Promise<LiveSnapshotEvent | null> {
+    const defaultCached = this.cache.get<LiveSnapshotEvent[]>('live-snapshot:all:default');
+    const inCached = defaultCached?.find((e) => e.id === id || e.externalRef === id);
+    if (inCached) return inCached;
+
+    const fullSnapshot = await this.getLiveProviderSnapshot();
+    return fullSnapshot.find((e) => e.id === id || e.externalRef === id) || null;
+  }
+
+  async ensureFreshDbSync(sportSlug?: string): Promise<void> {
+    const key = sportSlug || 'all';
+    const last = this.lastDbSyncByKey.get(key) || 0;
+    if (Date.now() - last < 90_000) return;
+
+    const existing = this.dbSyncInFlight.get(key);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      try {
+        await this.syncAllProviders(sportSlug);
+        this.lastDbSyncByKey.set(key, Date.now());
+      } catch (err) {
+        this.logger.warn(
+          `On-demand provider DB sync failed (${key}): ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      } finally {
+        this.dbSyncInFlight.delete(key);
+      }
+    })();
+
+    this.dbSyncInFlight.set(key, promise);
+    return promise;
   }
 
   async checkProvidersHealth(): Promise<ProviderHealthStatus[]> {

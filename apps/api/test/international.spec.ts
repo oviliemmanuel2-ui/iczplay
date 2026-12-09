@@ -7,7 +7,13 @@ import {
   minorToMajorUnits,
   SUPPORTED_CURRENCIES,
 } from '@iczplay/shared';
-import { ApiSportsAdapter, TheOddsApiAdapter } from '../src/sports/sports-providers';
+import {
+  americanOddsToDecimalScaled,
+  ApiSportsAdapter,
+  EspnPublicSportsAdapter,
+  TheOddsApiAdapter,
+} from '../src/sports/sports-providers';
+import { isDatabaseUnavailableError } from '../src/common/prisma-exception.filter';
 
 describe('ICZPLAY International Markets, Multi-Currency & External Provider Tests', () => {
   test('Multi-currency minor unit conversions avoid float drift across international currencies', () => {
@@ -107,5 +113,44 @@ describe('ICZPLAY International Markets, Multi-Currency & External Provider Test
       if (origOdds !== undefined) process.env.THE_ODDS_API_KEY = origOdds;
       if (origSports !== undefined) process.env.API_SPORTS_KEY = origSports;
     }
+  });
+
+  test('americanOddsToDecimalScaled converts American odds to integer x100 scaled decimal odds', () => {
+    expect(americanOddsToDecimalScaled('+195')).toBe(295);
+    expect(americanOddsToDecimalScaled(-140)).toBe(171);
+    expect(americanOddsToDecimalScaled('EVEN')).toBe(200);
+    expect(americanOddsToDecimalScaled(0)).toBeNull();
+    expect(americanOddsToDecimalScaled(undefined)).toBeNull();
+    expect(americanOddsToDecimalScaled('invalid')).toBeNull();
+  });
+
+  test('EspnPublicSportsAdapter defaults to enabled and respects ESPN_FEED_ENABLED=false', () => {
+    const origEspn = process.env.ESPN_FEED_ENABLED;
+    delete process.env.ESPN_FEED_ENABLED;
+    try {
+      const adapter = new EspnPublicSportsAdapter();
+      expect(adapter.isConfigured()).toBe(true);
+
+      process.env.ESPN_FEED_ENABLED = 'false';
+      expect(adapter.isConfigured()).toBe(false);
+    } finally {
+      if (origEspn === undefined) {
+        delete process.env.ESPN_FEED_ENABLED;
+      } else {
+        process.env.ESPN_FEED_ENABLED = origEspn;
+      }
+    }
+  });
+
+  test('isDatabaseUnavailableError detects Prisma connection/protocol errors but ignores app errors', () => {
+    expect(
+      isDatabaseUnavailableError(
+        new Error('Error validating datasource `db`: the URL must start with the protocol `mysql://`.'),
+      ),
+    ).toBe(true);
+    expect(isDatabaseUnavailableError(new Error("Can't reach database server at `127.0.0.1:3306`"))).toBe(true);
+    expect(isDatabaseUnavailableError(new Error('connect ECONNREFUSED 127.0.0.1:3306'))).toBe(true);
+    expect(isDatabaseUnavailableError(new Error('Invalid bet stake amount'))).toBe(false);
+    expect(isDatabaseUnavailableError(null)).toBe(false);
   });
 });

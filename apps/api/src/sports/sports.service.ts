@@ -1,17 +1,34 @@
-import { Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { INTERNATIONAL_SPORTS_CATALOG } from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { CacheService } from '../common/cache.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { isDatabaseUnavailableError } from '../common/prisma-exception.filter';
+import { LiveSnapshotEvent, SportsSyncService } from './sports-sync.service';
 
 @Injectable()
 export class SportsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(SportsService.name);
   private liveTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly cache: CacheService,
     private readonly realtime: RealtimeGateway,
+    private readonly sportsSync: SportsSyncService,
   ) {}
+
+  async checkDatabaseStatus(): Promise<{ connected: boolean; message: string | null }> {
+    try {
+      await this.prisma.$queryRawUnsafe('SELECT 1');
+      return { connected: true, message: null };
+    } catch (err) {
+      return {
+        connected: false,
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
 
   onModuleInit() {
     const isProd =
@@ -107,18 +124,29 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async countActiveSports() {
-    return this.prisma.sport.count({ where: { isActive: true } });
+    try {
+      return await this.prisma.sport.count({ where: { isActive: true } });
+    } catch (err) {
+      if (!isDatabaseUnavailableError(err)) throw err;
+      return INTERNATIONAL_SPORTS_CATALOG.length;
+    }
   }
 
   async countEventsByStatus(status: string) {
     const isProd =
       process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'PRODUCTION';
-    return this.prisma.event.count({
-      where: {
-        status,
-        ...(isProd ? { isSimulated: false } : {}),
-      },
-    });
+    try {
+      return await this.prisma.event.count({
+        where: {
+          status,
+          ...(isProd ? { isSimulated: false } : {}),
+        },
+      });
+    } catch (err) {
+      if (!isDatabaseUnavailableError(err)) throw err;
+      const snapshot = await this.sportsSync.getLiveProviderSnapshot();
+      return snapshot.filter((e) => e.status === status).length;
+    }
   }
 
   async listSports() {
@@ -128,52 +156,127 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
     const isProd =
       process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'PRODUCTION';
 
-    const sports = await this.prisma.sport.findMany({
-      where: { isActive: true },
-      orderBy: { displayOrder: 'asc' },
-      include: {
-        _count: {
-          select: {
-            events: {
-              where: {
-                status: { in: ['LIVE', 'UPCOMING'] },
-                ...(isProd ? { isSimulated: false } : {}),
+    try {
+      const sports = await this.prisma.sport.findMany({
+        where: { isActive: true },
+        orderBy: { displayOrder: 'asc' },
+        include: {
+          _count: {
+            select: {
+              events: {
+                where: {
+                  status: { in: ['LIVE', 'UPCOMING'] },
+                  ...(isProd ? { isSimulated: false } : {}),
+                },
               },
             },
           },
         },
-      },
-    });
-    this.cache.set('sports:all', sports, 10000);
-    return sports;
+      });
+      this.cache.set('sports:all', sports, 10000);
+      return sports;
+    } catch (err) {
+      if (!isDatabaseUnavailableError(err)) throw err;
+      this.logger.warn('Database unavailable in listSports; serving live provider sports catalog.');
+      const snapshot = await this.sportsSync.getLiveProviderSnapshot();
+      const sports = INTERNATIONAL_SPORTS_CATALOG.map((s) => ({
+        id: `sport_${s.slug}`,
+        slug: s.slug,
+        name: s.name,
+        icon: s.icon,
+        displayOrder: s.displayOrder,
+        isActive: true,
+        _count: {
+          events: snapshot.filter(
+            (e) => e.sport.slug === s.slug && (e.status === 'LIVE' || e.status === 'UPCOMING'),
+          ).length,
+        },
+      })).sort((a, b) => a.displayOrder - b.displayOrder);
+      this.cache.set('sports:all', sports, 15000);
+      return sports;
+    }
   }
 
   async listCompetitions(sportSlug?: string, region?: string, country?: string) {
     const isProd =
       process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'PRODUCTION';
 
-    return this.prisma.competition.findMany({
-      where: {
-        isActive: true,
-        ...(sportSlug ? { sport: { slug: sportSlug } } : {}),
-        ...(region ? { region } : {}),
-        ...(country ? { country } : {}),
-      },
-      include: {
-        sport: true,
-        _count: {
-          select: {
-            events: {
-              where: {
-                status: { in: ['LIVE', 'UPCOMING'] },
-                ...(isProd ? { isSimulated: false } : {}),
+    try {
+      return await this.prisma.competition.findMany({
+        where: {
+          isActive: true,
+          ...(sportSlug ? { sport: { slug: sportSlug } } : {}),
+          ...(region ? { region } : {}),
+          ...(country ? { country } : {}),
+        },
+        include: {
+          sport: true,
+          _count: {
+            select: {
+              events: {
+                where: {
+                  status: { in: ['LIVE', 'UPCOMING'] },
+                  ...(isProd ? { isSimulated: false } : {}),
+                },
               },
             },
           },
         },
-      },
-      orderBy: [{ isFeatured: 'desc' }, { name: 'asc' }],
-    });
+        orderBy: [{ isFeatured: 'desc' }, { name: 'asc' }],
+      });
+    } catch (err) {
+      if (!isDatabaseUnavailableError(err)) throw err;
+      this.logger.warn(
+        'Database unavailable in listCompetitions; deriving competitions from live provider feed.',
+      );
+      const snapshot = await this.sportsSync.getLiveProviderSnapshot({ sportSlug });
+      const compMap = new Map<
+        string,
+        {
+          id: string;
+          slug: string;
+          name: string;
+          country: string;
+          region: string;
+          isFeatured: boolean;
+          sport: { id: string; slug: string; name: string; icon: string };
+          _count: { events: number };
+        }
+      >();
+
+      for (const evt of snapshot) {
+        if (region && evt.competition.region !== region) continue;
+        if (country && evt.competition.country.toLowerCase() !== country.toLowerCase()) continue;
+
+        let comp = compMap.get(evt.competition.slug);
+        if (!comp) {
+          comp = {
+            id: evt.competition.id,
+            slug: evt.competition.slug,
+            name: evt.competition.name,
+            country: evt.competition.country,
+            region: evt.competition.region,
+            isFeatured: evt.competition.isFeatured,
+            sport: {
+              id: evt.sport.id,
+              slug: evt.sport.slug,
+              name: evt.sport.name,
+              icon: evt.sport.icon,
+            },
+            _count: { events: 0 },
+          };
+          compMap.set(evt.competition.slug, comp);
+        }
+        if (evt.status === 'LIVE' || evt.status === 'UPCOMING') {
+          comp._count.events += 1;
+        }
+      }
+
+      return Array.from(compMap.values()).sort((a, b) => {
+        if (a.isFeatured !== b.isFeatured) return a.isFeatured ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+    }
   }
 
   async listEvents(query: {
@@ -254,59 +357,184 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
       ];
     }
 
-    const events = await this.prisma.event.findMany({
-      where,
-      include: {
-        sport: true,
-        competition: true,
-        homeTeam: true,
-        awayTeam: true,
-        markets: {
-          where: { isMain: true },
-          include: { selections: true },
-          orderBy: { type: 'asc' },
+    try {
+      const findQuery = {
+        where,
+        include: {
+          sport: true,
+          competition: true,
+          homeTeam: true,
+          awayTeam: true,
+          markets: {
+            where: { isMain: true },
+            include: { selections: true },
+            orderBy: { type: 'asc' as const },
+          },
+          _count: { select: { markets: true } },
         },
-        _count: { select: { markets: true } },
-      },
-      orderBy: [{ startTime: 'asc' }],
-      take: 100,
-    });
+        orderBy: [{ startTime: 'asc' as const }],
+        take: 100,
+      };
 
-    // Place LIVE events first cleanly without changing underlying SQL order for same status
-    const ordered = [
-      ...events.filter((e) => e.status === 'LIVE'),
-      ...events.filter((e) => e.status === 'UPCOMING'),
-      ...events.filter((e) => e.status !== 'LIVE' && e.status !== 'UPCOMING'),
-    ];
+      let events = await this.prisma.event.findMany(findQuery);
 
-    this.cache.set(cacheKey, ordered, 5000);
-    return ordered;
+      if (events.length === 0 && !query.search && !query.date && query.timeframe !== 'completed') {
+        await this.sportsSync.ensureFreshDbSync(query.sport);
+        events = await this.prisma.event.findMany(findQuery);
+      } else if (query.timeframe === 'live') {
+        void this.sportsSync.ensureFreshDbSync(query.sport);
+      }
+
+      // Place LIVE events first cleanly without changing underlying SQL order for same status
+      const ordered = [
+        ...events.filter((e) => e.status === 'LIVE'),
+        ...events.filter((e) => e.status === 'UPCOMING'),
+        ...events.filter((e) => e.status !== 'LIVE' && e.status !== 'UPCOMING'),
+      ];
+
+      this.cache.set(cacheKey, ordered, 5000);
+      return ordered;
+    } catch (err) {
+      if (!isDatabaseUnavailableError(err)) throw err;
+      this.logger.warn('Database unavailable in listEvents; streaming real provider fixtures.');
+
+      const snapshot = await this.sportsSync.getLiveProviderSnapshot({
+        sportSlug: query.sport,
+        date: query.date,
+      });
+
+      let filtered: LiveSnapshotEvent[] = snapshot;
+      if (query.sport) {
+        filtered = filtered.filter((e) => e.sport.slug === query.sport);
+      }
+      if (query.competition) {
+        filtered = filtered.filter((e) => e.competition.slug === query.competition);
+      }
+      if (query.country) {
+        filtered = filtered.filter(
+          (e) => e.competition.country.toLowerCase() === query.country?.toLowerCase(),
+        );
+      }
+      if (query.region) {
+        filtered = filtered.filter((e) => e.competition.region === query.region);
+      }
+      if (query.featured === 'true') {
+        filtered = filtered.filter((e) => e.isFeatured);
+      }
+
+      if (query.date && /^\d{4}-\d{2}-\d{2}$/.test(query.date)) {
+        const [y, m, d] = query.date.split('-').map(Number);
+        const dayStartMs = Date.UTC(y, m - 1, d, 0, 0, 0, 0) + offsetMs;
+        const dayEndMs = dayStartMs + 86400_000 - 1;
+        filtered = filtered.filter((e) => {
+          const t = new Date(e.startTime).getTime();
+          return t >= dayStartMs && t <= dayEndMs;
+        });
+      }
+
+      if (query.status) {
+        filtered = filtered.filter((e) => e.status === query.status);
+      } else if (query.timeframe === 'live') {
+        filtered = filtered.filter((e) => e.status === 'LIVE');
+      } else if (query.timeframe === 'completed') {
+        filtered = filtered.filter((e) => e.status === 'FINISHED');
+      } else if (query.timeframe === 'today') {
+        filtered = filtered.filter((e) => {
+          const t = new Date(e.startTime).getTime();
+          return (
+            (e.status === 'LIVE' || e.status === 'UPCOMING') &&
+            t >= startOfToday.getTime() &&
+            t <= endOfToday.getTime()
+          );
+        });
+      } else if (query.timeframe === 'tomorrow') {
+        filtered = filtered.filter((e) => {
+          const t = new Date(e.startTime).getTime();
+          return (
+            e.status === 'UPCOMING' &&
+            t > endOfToday.getTime() &&
+            t <= endOfTomorrow.getTime()
+          );
+        });
+      } else if (query.timeframe === 'upcoming') {
+        filtered = filtered.filter(
+          (e) => e.status === 'UPCOMING' && new Date(e.startTime).getTime() > now.getTime(),
+        );
+      } else if (!query.date) {
+        filtered = filtered.filter(
+          (e) =>
+            e.status === 'LIVE' ||
+            e.status === 'UPCOMING' ||
+            e.status === 'FINISHED' ||
+            e.status === 'POSTPONED',
+        );
+      }
+
+      if (query.search) {
+        const q = query.search.trim().toLowerCase();
+        filtered = filtered.filter(
+          (e) =>
+            e.homeTeam.name.toLowerCase().includes(q) ||
+            e.awayTeam.name.toLowerCase().includes(q) ||
+            e.competition.name.toLowerCase().includes(q) ||
+            e.sport.name.toLowerCase().includes(q),
+        );
+      }
+
+      const byTimeAsc = (a: LiveSnapshotEvent, b: LiveSnapshotEvent) =>
+        new Date(a.startTime).getTime() - new Date(b.startTime).getTime();
+      const byTimeDesc = (a: LiveSnapshotEvent, b: LiveSnapshotEvent) =>
+        new Date(b.startTime).getTime() - new Date(a.startTime).getTime();
+
+      const liveList = filtered.filter((e) => e.status === 'LIVE').sort(byTimeAsc);
+      const upcomingList = filtered.filter((e) => e.status === 'UPCOMING').sort(byTimeAsc);
+      const finishedList = filtered
+        .filter((e) => e.status !== 'LIVE' && e.status !== 'UPCOMING')
+        .sort(query.timeframe === 'completed' ? byTimeDesc : byTimeAsc);
+
+      const ordered = [...liveList, ...upcomingList, ...finishedList].slice(0, 100);
+      this.cache.set(cacheKey, ordered, 15000);
+      return ordered;
+    }
   }
 
   async getEventById(id: string) {
-    const event = await this.prisma.event.findUnique({
-      where: { id },
-      include: {
-        sport: true,
-        competition: true,
-        homeTeam: true,
-        awayTeam: true,
-        markets: {
-          include: { selections: true },
-          orderBy: [{ isMain: 'desc' }, { type: 'asc' }],
+    try {
+      const event = await this.prisma.event.findUnique({
+        where: { id },
+        include: {
+          sport: true,
+          competition: true,
+          homeTeam: true,
+          awayTeam: true,
+          markets: {
+            include: { selections: true },
+            orderBy: [{ isMain: 'desc' }, { type: 'asc' }],
+          },
         },
-      },
-    });
-    if (!event) throw new NotFoundException('Event not found');
-    return event;
+      });
+      if (!event) throw new NotFoundException('Event not found');
+      return event;
+    } catch (err) {
+      if (!isDatabaseUnavailableError(err)) throw err;
+      const evt = await this.sportsSync.findLiveSnapshotEventById(id);
+      if (!evt) throw new NotFoundException('Event not found');
+      return evt;
+    }
   }
 
   async getMarketsForEvent(eventId: string) {
-    return this.prisma.market.findMany({
-      where: { eventId },
-      include: { selections: true },
-      orderBy: [{ isMain: 'desc' }, { type: 'asc' }],
-    });
+    try {
+      return await this.prisma.market.findMany({
+        where: { eventId },
+        include: { selections: true },
+        orderBy: [{ isMain: 'desc' }, { type: 'asc' }],
+      });
+    } catch (err) {
+      if (!isDatabaseUnavailableError(err)) throw err;
+      const evt = await this.sportsSync.findLiveSnapshotEventById(eventId);
+      return evt ? evt.markets : [];
+    }
   }
 
   async getOddsHistory(selectionId: string) {

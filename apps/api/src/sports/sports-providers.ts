@@ -868,3 +868,756 @@ export class ApiSportsAdapter implements ISportsDataProvider {
     return [];
   }
 }
+
+interface EspnLeagueMapping {
+  path: string;
+  competition: NormalizedCompetition;
+  isTennis?: boolean;
+}
+
+const ESPN_LEAGUES: EspnLeagueMapping[] = [
+  // Football
+  {
+    path: 'soccer/eng.1',
+    competition: {
+      slug: 'english-premier-league',
+      name: 'English Premier League',
+      sportSlug: 'football',
+      country: 'England',
+      region: 'EUROPE',
+      externalKey: 'espn:soccer:eng.1',
+      isFeatured: true,
+    },
+  },
+  {
+    path: 'soccer/eng.2',
+    competition: {
+      slug: 'english-championship',
+      name: 'English Championship',
+      sportSlug: 'football',
+      country: 'England',
+      region: 'EUROPE',
+      externalKey: 'espn:soccer:eng.2',
+    },
+  },
+  {
+    path: 'soccer/esp.1',
+    competition: {
+      slug: 'la-liga',
+      name: 'Spanish La Liga',
+      sportSlug: 'football',
+      country: 'Spain',
+      region: 'EUROPE',
+      externalKey: 'espn:soccer:esp.1',
+      isFeatured: true,
+    },
+  },
+  {
+    path: 'soccer/uefa.champions',
+    competition: {
+      slug: 'uefa-champions-league',
+      name: 'UEFA Champions League',
+      sportSlug: 'football',
+      country: 'Europe',
+      region: 'EUROPE',
+      externalKey: 'espn:soccer:uefa.champions',
+      isFeatured: true,
+    },
+  },
+  {
+    path: 'soccer/uefa.europa',
+    competition: {
+      slug: 'uefa-europa-league',
+      name: 'UEFA Europa League',
+      sportSlug: 'football',
+      country: 'Europe',
+      region: 'EUROPE',
+      externalKey: 'espn:soccer:uefa.europa',
+    },
+  },
+  {
+    path: 'soccer/ita.1',
+    competition: {
+      slug: 'serie-a',
+      name: 'Italian Serie A',
+      sportSlug: 'football',
+      country: 'Italy',
+      region: 'EUROPE',
+      externalKey: 'espn:soccer:ita.1',
+      isFeatured: true,
+    },
+  },
+  {
+    path: 'soccer/ger.1',
+    competition: {
+      slug: 'bundesliga',
+      name: 'German Bundesliga',
+      sportSlug: 'football',
+      country: 'Germany',
+      region: 'EUROPE',
+      externalKey: 'espn:soccer:ger.1',
+      isFeatured: true,
+    },
+  },
+  {
+    path: 'soccer/fra.1',
+    competition: {
+      slug: 'ligue-1',
+      name: 'French Ligue 1',
+      sportSlug: 'football',
+      country: 'France',
+      region: 'EUROPE',
+      externalKey: 'espn:soccer:fra.1',
+    },
+  },
+  {
+    path: 'soccer/por.1',
+    competition: {
+      slug: 'primeira-liga',
+      name: 'Portuguese Primeira Liga',
+      sportSlug: 'football',
+      country: 'Portugal',
+      region: 'EUROPE',
+      externalKey: 'espn:soccer:por.1',
+    },
+  },
+  {
+    path: 'soccer/usa.1',
+    competition: {
+      slug: 'mls',
+      name: 'MLS',
+      sportSlug: 'football',
+      country: 'United States',
+      region: 'NORTH_AMERICA',
+      externalKey: 'espn:soccer:usa.1',
+    },
+  },
+  {
+    path: 'soccer/bra.1',
+    competition: {
+      slug: 'brazil-serie-a',
+      name: 'Brazilian Serie A',
+      sportSlug: 'football',
+      country: 'Brazil',
+      region: 'SOUTH_AMERICA',
+      externalKey: 'espn:soccer:bra.1',
+    },
+  },
+  {
+    path: 'soccer/arg.1',
+    competition: {
+      slug: 'argentina-primera-division',
+      name: 'Argentine Primera División',
+      sportSlug: 'football',
+      country: 'Argentina',
+      region: 'SOUTH_AMERICA',
+      externalKey: 'espn:soccer:arg.1',
+    },
+  },
+  {
+    path: 'soccer/caf.champions',
+    competition: {
+      slug: 'caf-champions-league',
+      name: 'CAF Champions League',
+      sportSlug: 'football',
+      country: 'Africa',
+      region: 'AFRICA',
+      externalKey: 'espn:soccer:caf.champions',
+    },
+  },
+  // Basketball
+  {
+    path: 'basketball/nba',
+    competition: {
+      slug: 'nba',
+      name: 'NBA',
+      sportSlug: 'basketball',
+      country: 'USA',
+      region: 'NORTH_AMERICA',
+      externalKey: 'espn:basketball:nba',
+      isFeatured: true,
+    },
+  },
+  {
+    path: 'basketball/wnba',
+    competition: {
+      slug: 'wnba',
+      name: 'WNBA',
+      sportSlug: 'basketball',
+      country: 'USA',
+      region: 'NORTH_AMERICA',
+      externalKey: 'espn:basketball:wnba',
+    },
+  },
+  {
+    path: 'basketball/mens-college-basketball',
+    competition: {
+      slug: 'ncaa-basketball',
+      name: 'NCAA Basketball',
+      sportSlug: 'basketball',
+      country: 'USA',
+      region: 'NORTH_AMERICA',
+      externalKey: 'espn:basketball:ncaa',
+    },
+  },
+  // Tennis
+  {
+    path: 'tennis/atp',
+    isTennis: true,
+    competition: {
+      slug: 'atp-tour',
+      name: 'ATP Tour',
+      sportSlug: 'tennis',
+      country: 'International',
+      region: 'GLOBAL',
+      externalKey: 'espn:tennis:atp',
+      isFeatured: true,
+    },
+  },
+  {
+    path: 'tennis/wta',
+    isTennis: true,
+    competition: {
+      slug: 'wta-tour',
+      name: 'WTA Tour',
+      sportSlug: 'tennis',
+      country: 'International',
+      region: 'GLOBAL',
+      externalKey: 'espn:tennis:wta',
+    },
+  },
+  // American Football
+  {
+    path: 'football/nfl',
+    competition: {
+      slug: 'nfl',
+      name: 'NFL',
+      sportSlug: 'american-football',
+      country: 'USA',
+      region: 'NORTH_AMERICA',
+      externalKey: 'espn:football:nfl',
+      isFeatured: true,
+    },
+  },
+  // Baseball
+  {
+    path: 'baseball/mlb',
+    competition: {
+      slug: 'mlb',
+      name: 'MLB',
+      sportSlug: 'baseball',
+      country: 'USA',
+      region: 'NORTH_AMERICA',
+      externalKey: 'espn:baseball:mlb',
+    },
+  },
+  // Ice Hockey
+  {
+    path: 'hockey/nhl',
+    competition: {
+      slug: 'nhl',
+      name: 'NHL',
+      sportSlug: 'ice-hockey',
+      country: 'USA / Canada',
+      region: 'NORTH_AMERICA',
+      externalKey: 'espn:hockey:nhl',
+      isFeatured: true,
+    },
+  },
+  // Volleyball
+  {
+    path: 'volleyball/womens-college-volleyball',
+    competition: {
+      slug: 'ncaa-volleyball',
+      name: 'NCAA Volleyball',
+      sportSlug: 'volleyball',
+      country: 'USA',
+      region: 'NORTH_AMERICA',
+      externalKey: 'espn:volleyball:ncaa',
+    },
+  },
+  // Rugby
+  {
+    path: 'rugby/267979',
+    competition: {
+      slug: 'premiership-rugby',
+      name: 'Premiership Rugby',
+      sportSlug: 'rugby',
+      country: 'England',
+      region: 'EUROPE',
+      externalKey: 'espn:rugby:267979',
+    },
+  },
+  {
+    path: 'rugby/164205',
+    competition: {
+      slug: 'european-rugby-champions-cup',
+      name: 'Champions Cup Rugby',
+      sportSlug: 'rugby',
+      country: 'Europe',
+      region: 'EUROPE',
+      externalKey: 'espn:rugby:164205',
+    },
+  },
+  // Cricket
+  {
+    path: 'cricket/8676',
+    competition: {
+      slug: 'international-cricket',
+      name: 'International Cricket',
+      sportSlug: 'cricket',
+      country: 'International',
+      region: 'GLOBAL',
+      externalKey: 'espn:cricket:8676',
+    },
+  },
+  // MMA
+  {
+    path: 'mma/ufc',
+    competition: {
+      slug: 'ufc',
+      name: 'UFC',
+      sportSlug: 'mma',
+      country: 'International',
+      region: 'GLOBAL',
+      externalKey: 'espn:mma:ufc',
+    },
+  },
+];
+
+interface EspnCompetitorRaw {
+  homeAway?: string;
+  score?: string | number;
+  team?: { displayName?: string; shortDisplayName?: string; name?: string };
+  athlete?: { displayName?: string; shortName?: string };
+}
+
+interface EspnStatusRaw {
+  clock?: number;
+  displayClock?: string;
+  period?: number;
+  type?: {
+    name?: string;
+    state?: string;
+    completed?: boolean;
+    shortDetail?: string;
+    detail?: string;
+  };
+}
+
+interface EspnOddsRaw {
+  overUnder?: number;
+  drawOdds?: { moneyLine?: number | string };
+  homeTeamOdds?: { moneyLine?: number | string };
+  awayTeamOdds?: { moneyLine?: number | string };
+  moneyline?: {
+    home?: { close?: { odds?: string | number }; open?: { odds?: string | number } };
+    away?: { close?: { odds?: string | number }; open?: { odds?: string | number } };
+    draw?: { close?: { odds?: string | number }; open?: { odds?: string | number } };
+  };
+  total?: {
+    over?: { close?: { line?: string; odds?: string | number }; open?: { line?: string; odds?: string | number } };
+    under?: { close?: { line?: string; odds?: string | number }; open?: { line?: string; odds?: string | number } };
+  };
+  pointSpread?: {
+    home?: { close?: { line?: string; odds?: string | number }; open?: { line?: string; odds?: string | number } };
+    away?: { close?: { line?: string; odds?: string | number }; open?: { line?: string; odds?: string | number } };
+  };
+}
+
+interface EspnCompetitionRaw {
+  id?: string;
+  date?: string;
+  status?: EspnStatusRaw;
+  competitors?: EspnCompetitorRaw[];
+  odds?: EspnOddsRaw[];
+}
+
+interface EspnEventRaw {
+  id?: string;
+  date?: string;
+  name?: string;
+  status?: EspnStatusRaw;
+  competitions?: EspnCompetitionRaw[];
+  groupings?: Array<{ competitions?: EspnCompetitionRaw[] }>;
+}
+
+export function americanOddsToDecimalScaled(raw: string | number | undefined): number | null {
+  if (raw === undefined || raw === null) return null;
+  const s = String(raw).trim().toUpperCase();
+  if (!s) return null;
+  if (s === 'EVEN' || s === 'EV' || s === 'PK') return 200;
+
+  const num = Number(s.replace(/^\+/, ''));
+  if (!Number.isFinite(num) || num === 0) return null;
+
+  const decimal = num > 0 ? num / 100 + 1 : 100 / Math.abs(num) + 1;
+  const scaled = Math.round(decimal * 100);
+  if (!Number.isFinite(scaled) || scaled < 101) return null;
+  return Math.min(50000, scaled);
+}
+
+function mapEspnStatus(
+  status?: EspnStatusRaw,
+): { status: NormalizedEvent['status']; matchMinute: number | null; period: string | null } {
+  const typeName = (status?.type?.name || '').toUpperCase();
+  const state = (status?.type?.state || '').toLowerCase();
+  const completed = Boolean(status?.type?.completed);
+
+  let mappedStatus: NormalizedEvent['status'] = 'UPCOMING';
+  if (typeName.includes('POSTPONED')) {
+    mappedStatus = 'POSTPONED';
+  } else if (typeName.includes('CANCEL')) {
+    mappedStatus = 'CANCELLED';
+  } else if (state === 'in') {
+    mappedStatus = 'LIVE';
+  } else if (state === 'post' || completed) {
+    mappedStatus = 'FINISHED';
+  }
+
+  let matchMinute: number | null = null;
+  if (mappedStatus === 'LIVE' && status?.displayClock) {
+    const match = String(status.displayClock).match(/^(\d+)/);
+    if (match) {
+      matchMinute = Number.parseInt(match[1], 10);
+    }
+  }
+
+  const period = status?.type?.shortDetail || status?.displayClock || null;
+  return { status: mappedStatus, matchMinute, period };
+}
+
+function buildEspnMarkets(
+  comp: EspnCompetitionRaw,
+  sportSlug: string,
+  homeName: string,
+  awayName: string,
+): NormalizedMarket[] {
+  const odds0 = comp.odds?.[0];
+  if (!odds0) return [];
+
+  const markets: NormalizedMarket[] = [];
+
+  const homeMl = americanOddsToDecimalScaled(
+    odds0.moneyline?.home?.close?.odds ??
+      odds0.moneyline?.home?.open?.odds ??
+      odds0.homeTeamOdds?.moneyLine,
+  );
+  const awayMl = americanOddsToDecimalScaled(
+    odds0.moneyline?.away?.close?.odds ??
+      odds0.moneyline?.away?.open?.odds ??
+      odds0.awayTeamOdds?.moneyLine,
+  );
+  const drawMl = americanOddsToDecimalScaled(
+    odds0.moneyline?.draw?.close?.odds ??
+      odds0.moneyline?.draw?.open?.odds ??
+      odds0.drawOdds?.moneyLine,
+  );
+
+  if (homeMl && awayMl) {
+    if (sportSlug === 'football' && drawMl) {
+      markets.push({
+        type: '1X2',
+        name: 'Match Result (1X2)',
+        isMain: true,
+        selections: [
+          { code: 'HOME', name: homeName, oddsScaled: homeMl },
+          { code: 'DRAW', name: 'Draw', oddsScaled: drawMl },
+          { code: 'AWAY', name: awayName, oddsScaled: awayMl },
+        ],
+      });
+    } else {
+      markets.push({
+        type: 'MONEYLINE',
+        name: 'Match Winner',
+        isMain: true,
+        selections: [
+          { code: 'HOME', name: homeName, oddsScaled: homeMl },
+          { code: 'AWAY', name: awayName, oddsScaled: awayMl },
+        ],
+      });
+    }
+  }
+
+  const overOdds = americanOddsToDecimalScaled(
+    odds0.total?.over?.close?.odds ?? odds0.total?.over?.open?.odds,
+  );
+  const underOdds = americanOddsToDecimalScaled(
+    odds0.total?.under?.close?.odds ?? odds0.total?.under?.open?.odds,
+  );
+  const rawOverLine = odds0.total?.over?.close?.line ?? odds0.total?.over?.open?.line;
+  const lineNum =
+    rawOverLine !== undefined
+      ? rawOverLine.replace(/^o/i, '')
+      : odds0.overUnder !== undefined
+        ? String(odds0.overUnder)
+        : undefined;
+
+  if (overOdds && underOdds && lineNum) {
+    markets.push({
+      type: 'OVER_UNDER',
+      name: `Total (${lineNum})`,
+      line: lineNum,
+      isMain: markets.length === 0,
+      selections: [
+        { code: `OVER_${lineNum}`, name: `Over ${lineNum}`, oddsScaled: overOdds },
+        { code: `UNDER_${lineNum}`, name: `Under ${lineNum}`, oddsScaled: underOdds },
+      ],
+    });
+  }
+
+  const spreadHomeOdds = americanOddsToDecimalScaled(
+    odds0.pointSpread?.home?.close?.odds ?? odds0.pointSpread?.home?.open?.odds,
+  );
+  const spreadAwayOdds = americanOddsToDecimalScaled(
+    odds0.pointSpread?.away?.close?.odds ?? odds0.pointSpread?.away?.open?.odds,
+  );
+  const spreadHomeLine =
+    odds0.pointSpread?.home?.close?.line ?? odds0.pointSpread?.home?.open?.line;
+  const spreadAwayLine =
+    odds0.pointSpread?.away?.close?.line ?? odds0.pointSpread?.away?.open?.line;
+
+  if (spreadHomeOdds && spreadAwayOdds && spreadHomeLine && spreadAwayLine) {
+    markets.push({
+      type: 'HANDICAP',
+      name: 'Point Spread / Handicap',
+      line: spreadHomeLine,
+      isMain: false,
+      selections: [
+        { code: `HOME_${spreadHomeLine}`, name: `${homeName} (${spreadHomeLine})`, oddsScaled: spreadHomeOdds },
+        { code: `AWAY_${spreadAwayLine}`, name: `${awayName} (${spreadAwayLine})`, oddsScaled: spreadAwayOdds },
+      ],
+    });
+  }
+
+  return markets;
+}
+
+export class EspnPublicSportsAdapter implements ISportsDataProvider {
+  readonly code = 'ESPN_LIVE_FEED';
+  readonly name = 'ESPN Live Sports Feed';
+
+  isConfigured(): boolean {
+    return process.env.ESPN_FEED_ENABLED !== 'false';
+  }
+
+  async checkHealth(): Promise<ProviderHealthStatus> {
+    if (!this.isConfigured()) {
+      return {
+        providerCode: this.code,
+        name: this.name,
+        configured: false,
+        ok: false,
+        message: 'ESPN live sports feed is disabled via ESPN_FEED_ENABLED=false.',
+      };
+    }
+
+    const startedAt = Date.now();
+    try {
+      const res = await fetch(
+        'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard',
+        {
+          headers: { Accept: 'application/json', 'User-Agent': 'ICZPLAY-Sportsbook/1.0' },
+          signal: AbortSignal.timeout(6000),
+        },
+      );
+      const latencyMs = Date.now() - startedAt;
+      return {
+        providerCode: this.code,
+        name: this.name,
+        configured: true,
+        ok: res.ok,
+        httpStatus: res.status,
+        latencyMs,
+        message: res.ok
+          ? 'Connected to ESPN Live International Sports Scoreboard'
+          : `ESPN HTTP ${res.status}`,
+      };
+    } catch (err) {
+      return {
+        providerCode: this.code,
+        name: this.name,
+        configured: true,
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        message: err instanceof Error ? err.message : 'Network error connecting to ESPN feed',
+      };
+    }
+  }
+
+  async fetchFixturesAndOdds(sportSlug?: string, dateIso?: string): Promise<ProviderSyncResult> {
+    if (!this.isConfigured()) {
+      return {
+        providerCode: this.code,
+        events: [],
+        scores: [],
+        error: 'ESPN feed disabled',
+        latencyMs: 0,
+      };
+    }
+
+    const startedAt = Date.now();
+    const targetLeagues = sportSlug
+      ? ESPN_LEAGUES.filter((l) => l.competition.sportSlug === sportSlug)
+      : ESPN_LEAGUES;
+
+    const dateParam =
+      dateIso && /^\d{4}-\d{2}-\d{2}$/.test(dateIso)
+        ? `?dates=${dateIso.replace(/-/g, '')}`
+        : '';
+
+    const events: NormalizedEvent[] = [];
+    const scores: NormalizedScoreUpdate[] = [];
+    const errors: string[] = [];
+    let lastHttpStatus: number | undefined;
+    const seenExternalRefs = new Set<string>();
+
+    const batchSize = 8;
+    for (let i = 0; i < targetLeagues.length; i += batchSize) {
+      const batch = targetLeagues.slice(i, i + batchSize);
+      const results = await Promise.allSettled(
+        batch.map(async (league) => {
+          const url = `https://site.api.espn.com/apis/site/v2/sports/${league.path}/scoreboard${dateParam}`;
+          const res = await fetch(url, {
+            headers: { Accept: 'application/json', 'User-Agent': 'ICZPLAY-Sportsbook/1.0' },
+            signal: AbortSignal.timeout(7000),
+          });
+          lastHttpStatus = res.status;
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status} for ${league.path}`);
+          }
+          const payload = (await res.json()) as { events?: EspnEventRaw[] };
+          return { league, rawEvents: payload.events || [] };
+        }),
+      );
+
+      for (const settled of results) {
+        if (settled.status === 'rejected') {
+          errors.push(
+            settled.reason instanceof Error ? settled.reason.message : String(settled.reason),
+          );
+          continue;
+        }
+
+        const { league, rawEvents } = settled.value;
+        for (const rawEvt of rawEvents) {
+          const compList: Array<{ comp: EspnCompetitionRaw; tournamentName?: string }> = [];
+
+          if (league.isTennis && Array.isArray(rawEvt.groupings)) {
+            for (const grp of rawEvt.groupings) {
+              for (const gComp of grp.competitions || []) {
+                compList.push({ comp: gComp, tournamentName: rawEvt.name });
+              }
+            }
+          }
+
+          if (compList.length === 0 && Array.isArray(rawEvt.competitions)) {
+            for (const c of rawEvt.competitions) {
+              compList.push({ comp: c });
+            }
+          }
+
+          for (const entry of compList) {
+            const comp = entry.comp;
+            const competitors = comp.competitors || [];
+            if (competitors.length < 2) continue;
+
+            const homeComp =
+              competitors.find((c) => c.homeAway === 'home') || competitors[0];
+            const awayComp =
+              competitors.find((c) => c.homeAway === 'away' && c !== homeComp) ||
+              competitors[1];
+
+            const homeName = (
+              homeComp.team?.displayName ||
+              homeComp.athlete?.displayName ||
+              homeComp.team?.shortDisplayName ||
+              homeComp.team?.name ||
+              ''
+            ).trim();
+            const awayName = (
+              awayComp.team?.displayName ||
+              awayComp.athlete?.displayName ||
+              awayComp.team?.shortDisplayName ||
+              awayComp.team?.name ||
+              ''
+            ).trim();
+
+            if (!homeName || !awayName) continue;
+
+            const compId = String(comp.id || rawEvt.id || '').trim();
+            if (!compId) continue;
+
+            const externalRef = `espn_${league.competition.slug}_${compId}`;
+            if (seenExternalRefs.has(externalRef)) continue;
+            seenExternalRefs.add(externalRef);
+
+            const startIso = comp.date || rawEvt.date;
+            const startTime = startIso ? new Date(startIso) : new Date();
+            if (Number.isNaN(startTime.getTime())) continue;
+
+            const mappedStatus = mapEspnStatus(comp.status || rawEvt.status);
+            const homeScore = Number.parseInt(String(homeComp.score ?? '0'), 10) || 0;
+            const awayScore = Number.parseInt(String(awayComp.score ?? '0'), 10) || 0;
+
+            const competitionInfo: NormalizedCompetition = entry.tournamentName
+              ? {
+                  ...league.competition,
+                  name: `${league.competition.name} · ${entry.tournamentName}`,
+                }
+              : league.competition;
+
+            const markets = buildEspnMarkets(
+              comp,
+              league.competition.sportSlug,
+              homeName,
+              awayName,
+            );
+
+            events.push({
+              externalRef,
+              providerCode: this.code,
+              sportSlug: league.competition.sportSlug,
+              competition: competitionInfo,
+              homeTeamName: homeName,
+              awayTeamName: awayName,
+              startTime,
+              status: mappedStatus.status,
+              homeScore,
+              awayScore,
+              matchMinute: mappedStatus.matchMinute,
+              period: mappedStatus.period,
+              isFeatured: Boolean(league.competition.isFeatured),
+              markets,
+            });
+
+            if (mappedStatus.status === 'LIVE' || mappedStatus.status === 'FINISHED') {
+              scores.push({
+                externalRef,
+                providerCode: this.code,
+                status: mappedStatus.status,
+                homeScore,
+                awayScore,
+                matchMinute: mappedStatus.matchMinute,
+                period: mappedStatus.period,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      providerCode: this.code,
+      events,
+      scores,
+      httpStatus: lastHttpStatus,
+      latencyMs: Date.now() - startedAt,
+      error: events.length === 0 && errors.length > 0 ? errors[0] : undefined,
+    };
+  }
+
+  async syncOdds(): Promise<NormalizedOddsUpdate[]> {
+    return [];
+  }
+}
