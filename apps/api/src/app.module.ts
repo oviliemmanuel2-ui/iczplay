@@ -21,6 +21,7 @@ import { PromotionsModule } from './promotions/promotions.module';
 import { SupportModule } from './support/support.module';
 import { AdminModule } from './admin/admin.module';
 import { HealthModule } from './health/health.module';
+import { InternationalModule } from './international/international.module';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { HealthModule } from './health/health.module';
     ]),
     PrismaModule,
     CommonModule,
+    InternationalModule,
     RealtimeModule,
     NotificationsModule,
     LedgerModule,

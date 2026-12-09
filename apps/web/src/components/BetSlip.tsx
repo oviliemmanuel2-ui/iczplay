@@ -3,15 +3,14 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Trash2, X, AlertCircle, CheckCircle2, Receipt, Loader2, Sparkles } from 'lucide-react';
-import { formatNGN, formatOdds } from '@iczplay/shared';
+import { formatOdds } from '@iczplay/shared';
 import { useBetSlip } from '@/contexts/BetSlipContext';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLocale } from '@/contexts/LocaleContext';
 import { useToast } from '@/contexts/ToastContext';
 import { ApiError } from '@/services/api';
 import { placeBet, validateBetSlip } from '@/services/betting';
 import { WalletSummary } from '@/services/auth';
-
-const QUICK_STAKES = [500, 1000, 2500, 5000, 10000];
 
 export function BetSlip() {
   const {
@@ -27,7 +26,10 @@ export function BetSlip() {
     clearSlip,
   } = useBetSlip();
   const { user, updateWallet } = useAuth();
+  const { currency, currencyConfig, formatAmount, isJurisdictionRestricted } = useLocale();
   const { pushToast } = useToast();
+  const quickStakes = currencyConfig.quickStakesMajor || [5, 10, 25, 50, 100];
+  const minStakeMinor = currencyConfig.minStakeMinor || 100;
 
   const [acceptOddsChanges, setAcceptOddsChanges] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -64,9 +66,13 @@ export function BetSlip() {
       setErrorMsg('Please log in to place a demo bet.');
       return;
     }
+    if (isJurisdictionRestricted) {
+      setErrorMsg('Betting is restricted in your selected jurisdiction.');
+      return;
+    }
     if (items.length === 0) return;
-    if (stakeKobo < 10000) {
-      setErrorMsg('Minimum stake is ₦100.');
+    if (stakeKobo < minStakeMinor) {
+      setErrorMsg(`Minimum stake is ${formatAmount(minStakeMinor, user.wallet?.currency || currency)}.`);
       return;
     }
 
@@ -210,11 +216,13 @@ export function BetSlip() {
 
           <div className="space-y-2.5 pt-2 border-t border-[#2D3F61]">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-slate-200">Stake (₦)</span>
+              <span className="font-semibold text-slate-200">
+                Stake ({user?.wallet?.currency || currency})
+              </span>
               <input
                 type="number"
-                min={100}
-                step={100}
+                min={Math.max(1, minStakeMinor / 10 ** currencyConfig.decimals)}
+                step="any"
                 value={stakeNaira}
                 onChange={(e) => setStakeNaira(Math.max(0, Number(e.target.value)))}
                 className="w-32 rounded-xl border border-[#2D3F61] bg-[#0B1427] px-3 py-2 text-right text-sm font-extrabold text-white tabular-nums focus:border-[#00E676] focus:outline-none"
@@ -222,14 +230,14 @@ export function BetSlip() {
             </div>
 
             <div className="grid grid-cols-5 gap-1.5">
-              {QUICK_STAKES.map((amt) => (
+              {quickStakes.map((amt) => (
                 <button
                   key={amt}
                   type="button"
                   onClick={() => setStakeNaira(amt)}
                   className="rounded-lg border border-[#2D3F61] bg-[#101C35] py-1.5 text-[11px] font-bold text-slate-200 hover:border-[#00E676]/60 hover:text-[#00E676] transition"
                 >
-                  ₦{amt >= 1000 ? `${amt / 1000}k` : amt}
+                  {currencyConfig.symbol}{amt >= 1000 ? `${amt / 1000}k` : amt}
                 </button>
               ))}
             </div>
@@ -254,7 +262,7 @@ export function BetSlip() {
               <div className="flex justify-between text-sm items-baseline">
                 <span className="text-white font-semibold">Potential Return</span>
                 <span className="font-black text-base text-[#00E676] tabular-nums">
-                  {formatNGN(potentialPayoutKobo)}
+                  {formatAmount(potentialPayoutKobo, user?.wallet?.currency)}
                 </span>
               </div>
             </div>
@@ -268,7 +276,12 @@ export function BetSlip() {
             {user ? (
               <button
                 type="button"
-                disabled={submitting || validationIssues.length > 0 || stakeKobo < 10000}
+                disabled={
+                  submitting ||
+                  validationIssues.length > 0 ||
+                  stakeKobo < minStakeMinor ||
+                  isJurisdictionRestricted
+                }
                 onClick={handlePlaceBet}
                 className="icz-btn-primary w-full py-3 text-sm"
               >

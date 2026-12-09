@@ -4,11 +4,13 @@ import React from 'react';
 import Link from 'next/link';
 import { ChevronRight, Clock, Radio } from 'lucide-react';
 import { SportEvent } from '@/services/sports';
+import { useLocale } from '@/contexts/LocaleContext';
 import { useSocket } from '@/contexts/SocketContext';
 import { OddsButton } from './OddsButton';
 
 export function MatchCard({ event }: { event: SportEvent }) {
   const { latestScores } = useSocket();
+  const { formatMatchTime } = useLocale();
   const liveScore = latestScores[event.id];
 
   const status = liveScore?.status || event.status;
@@ -18,16 +20,12 @@ export function MatchCard({ event }: { event: SportEvent }) {
   const period = liveScore ? liveScore.period : event.period;
 
   const isLive = status === 'LIVE';
+  const isFinished = status === 'FINISHED';
+  const isDisrupted = status === 'POSTPONED' || status === 'CANCELLED' || status === 'ABANDONED';
   const mainMarket =
     event.markets.find((m) => m.type === '1X2' || m.type === 'MONEYLINE') || event.markets[0];
   const eventName = `${event.homeTeam.name} vs ${event.awayTeam.name}`;
-
-  const kickoff = new Date(event.startTime).toLocaleString('en-NG', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const kickoff = formatMatchTime(event.startTime);
 
   return (
     <div className="rounded-2xl border border-[#2D3F61] bg-[#1E2B43] p-4 sm:p-5 shadow-brand-card hover:border-[#00E676]/45 hover:-translate-y-0.5 transition-all duration-150">
@@ -38,6 +36,11 @@ export function MatchCard({ event }: { event: SportEvent }) {
           </span>
           <span className="text-slate-500">·</span>
           <span className="text-slate-300">{event.competition.country}</span>
+          {event.providerCode && (
+            <span className="rounded bg-[#101C35] border border-[#2D3F61] px-1.5 py-0.5 text-[10px] font-semibold text-slate-400">
+              {event.providerCode}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -45,6 +48,14 @@ export function MatchCard({ event }: { event: SportEvent }) {
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FF4D6D]/15 border border-[#FF4D6D]/45 px-2.5 py-0.5 text-[11px] font-bold text-[#FF6B86]">
               <Radio className="h-3 w-3 animate-pulse" />
               LIVE {matchMinute ? `${matchMinute}'` : ''} {period ? `(${period})` : ''}
+            </span>
+          ) : isFinished ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#00E676]/15 border border-[#00E676]/40 px-2.5 py-0.5 text-[11px] font-bold text-[#00E676]">
+              FT · {kickoff}
+            </span>
+          ) : isDisrupted ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#FFB020]/15 border border-[#FFB020]/40 px-2.5 py-0.5 text-[11px] font-bold text-[#FFB020]">
+              {status}
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 rounded-full bg-[#101C35] border border-[#2D3F61] px-2.5 py-0.5 text-[11px] font-medium text-slate-200">
@@ -77,7 +88,7 @@ export function MatchCard({ event }: { event: SportEvent }) {
               </div>
             </div>
 
-            {isLive || status === 'FINISHED' ? (
+            {isLive || isFinished ? (
               <div className="flex flex-col items-center justify-center rounded-xl bg-[#101C35] border border-[#2D3F61] px-3 py-1.5 space-y-1 font-black text-base tabular-nums text-[#00E676]">
                 <span>{homeScore}</span>
                 <span>{awayScore}</span>
@@ -91,7 +102,11 @@ export function MatchCard({ event }: { event: SportEvent }) {
         </Link>
 
         {mainMarket && (
-          <div className="grid grid-cols-3 gap-2 shrink-0 min-w-[220px]">
+          <div
+            className={`grid ${
+              mainMarket.selections.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
+            } gap-2 shrink-0 min-w-[220px]`}
+          >
             {mainMarket.selections.map((sel) => (
               <OddsButton
                 key={sel.id}

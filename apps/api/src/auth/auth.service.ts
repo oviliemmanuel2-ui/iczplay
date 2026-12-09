@@ -11,6 +11,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { LedgerService } from '../ledger/ledger.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../audit/audit.service';
+import { InternationalService } from '../international/international.service';
+import { getCurrencyConfig } from '@iczplay/shared';
 import { generateRef, serializeWallet } from '../common/crypto.util';
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from '../common/totp';
 
@@ -22,6 +24,7 @@ export class AuthService {
     private readonly ledger: LedgerService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
+    private readonly international: InternationalService,
   ) {}
 
   private get accessSecret() {
@@ -88,6 +91,10 @@ export class AuthService {
       dateOfBirth: string;
       password: string;
       referralCode?: string;
+      country?: string;
+      currency?: string;
+      timezone?: string;
+      language?: string;
     },
     ipAddress?: string,
     userAgent?: string,
@@ -98,9 +105,20 @@ export class AuthService {
     if (Number.isNaN(dob.getTime())) {
       throw new BadRequestException('Invalid date of birth');
     }
-    if (this.calculateAge(dob) < 18) {
-      throw new BadRequestException('You must be at least 18 years old to register on ICZPLAY');
+
+    const jurisdiction = await this.international.assertJurisdictionAllowed(
+      dto.country || 'GB',
+    );
+    const minAge = jurisdiction.minAge || 18;
+    if (this.calculateAge(dob) < minAge) {
+      throw new BadRequestException(
+        `You must be at least ${minAge} years old in ${jurisdiction.name} to register on ICZPLAY`,
+      );
     }
+
+    const currency = getCurrencyConfig(dto.currency || jurisdiction.defaultCurrency).code;
+    const timezone = (dto.timezone || jurisdiction.defaultTimezone || 'UTC').trim();
+    const language = (dto.language || jurisdiction.defaultLanguage || 'en').trim();
 
     const existing = await this.prisma.user.findFirst({
       where: { OR: [{ email }, { phone }] },
@@ -134,14 +152,21 @@ export class AuthService {
           phoneVerifyCode,
           referralCode: myReferralCode,
           referredById: referrerId,
-          profile: { create: { country: 'Nigeria', currency: 'NGN' } },
-          wallet: { create: { currency: 'NGN' } },
+          profile: {
+            create: {
+              country: jurisdiction.isoCode,
+              currency,
+              timezone,
+              language,
+            },
+          },
+          wallet: { create: { currency } },
           rgLimit: { create: {} },
         },
         include: { wallet: true, profile: true },
       });
 
-      await this.ledger.ensureUserLedgerAccounts(tx, user.id, user.email);
+      await this.ledger.ensureUserLedgerAccounts(tx, user.id, user.email, currency);
 
       if (referrerId) {
         await tx.referral.create({

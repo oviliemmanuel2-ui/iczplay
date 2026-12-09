@@ -31,9 +31,12 @@ export interface SportEvent {
   matchMinute: number | null;
   period: string | null;
   isFeatured: boolean;
+  providerCode?: string | null;
+  lastSyncedAt?: string | null;
+  isSimulated?: boolean;
   statsJson: string | null;
   sport: { id: string; slug: string; name: string; icon?: string };
-  competition: { id: string; slug: string; name: string; country: string };
+  competition: { id: string; slug: string; name: string; country: string; region?: string };
   homeTeam: { id: string; name: string; shortName: string };
   awayTeam: { id: string; name: string; shortName: string };
   markets: MarketItem[];
@@ -54,33 +57,59 @@ export interface CompetitionCategory {
   slug: string;
   name: string;
   country: string;
+  region?: string;
   isFeatured: boolean;
   sport: { slug: string; name: string };
   _count: { events: number };
+}
+
+export interface SportsbookStatusResponse {
+  sportsCount: number;
+  liveCount: number;
+  upcomingCount: number;
+  providersConfigured: boolean;
+  configuredProviders: Array<{ code: string; name: string }>;
+  message: string;
 }
 
 export async function fetchSports() {
   return apiFetch<SportCategory[]>('/sports');
 }
 
-export async function fetchCompetitions(sport?: string) {
-  const qs = sport ? `?sport=${encodeURIComponent(sport)}` : '';
-  return apiFetch<CompetitionCategory[]>(`/competitions${qs}`);
+export async function fetchSportsbookStatus() {
+  return apiFetch<SportsbookStatusResponse>('/sports/status');
+}
+
+export async function fetchCompetitions(sport?: string, region?: string, country?: string) {
+  const sp = new URLSearchParams();
+  if (sport) sp.set('sport', sport);
+  if (region) sp.set('region', region);
+  if (country) sp.set('country', country);
+  const qs = sp.toString();
+  return apiFetch<CompetitionCategory[]>(`/competitions${qs ? `?${qs}` : ''}`);
 }
 
 export async function fetchEvents(params: {
   sport?: string;
   competition?: string;
+  country?: string;
+  region?: string;
   status?: string;
   timeframe?: string;
+  date?: string;
+  tzOffset?: number;
   featured?: boolean;
   search?: string;
 } = {}) {
   const sp = new URLSearchParams();
   if (params.sport) sp.set('sport', params.sport);
   if (params.competition) sp.set('competition', params.competition);
+  if (params.country) sp.set('country', params.country);
+  if (params.region) sp.set('region', params.region);
   if (params.status) sp.set('status', params.status);
   if (params.timeframe) sp.set('timeframe', params.timeframe);
+  if (params.date) sp.set('date', params.date);
+  if (params.tzOffset !== undefined) sp.set('tzOffset', String(params.tzOffset));
   if (params.featured) sp.set('featured', 'true');
   if (params.search) sp.set('search', params.search);
   const qs = sp.toString();

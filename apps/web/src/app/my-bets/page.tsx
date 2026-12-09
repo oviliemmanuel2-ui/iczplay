@@ -3,14 +3,16 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Receipt } from 'lucide-react';
-import { formatNGN, formatOdds } from '@iczplay/shared';
+import { formatOdds } from '@iczplay/shared';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLocale } from '@/contexts/LocaleContext';
 import { fetchMyBets, PlacedBet } from '@/services/betting';
 
 const STATUS_TABS = ['ALL', 'PENDING', 'WON', 'LOST', 'VOID'];
 
 export default function MyBetsPage() {
   const { user, loading: authLoading } = useAuth();
+  const { formatAmount, formatMatchTime } = useLocale();
   const [bets, setBets] = useState<PlacedBet[]>([]);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
@@ -89,7 +91,7 @@ export default function MyBetsPage() {
                     {bet.betType}
                   </span>
                   <span className="text-slate-400">
-                    {new Date(bet.createdAt).toLocaleString('en-NG')}
+                    {formatMatchTime(bet.createdAt)}
                   </span>
                 </div>
                 <span
@@ -132,7 +134,9 @@ export default function MyBetsPage() {
               <div className="flex flex-wrap items-center justify-between gap-4 pt-1 text-xs">
                 <div>
                   <span className="text-slate-300">Stake: </span>
-                  <span className="font-bold text-white tabular-nums">{formatNGN(bet.stakeKobo)}</span>
+                  <span className="font-bold text-white tabular-nums">
+                    {formatAmount(bet.stakeKobo, user?.wallet?.currency)}
+                  </span>
                   <span className="text-slate-500 mx-2">·</span>
                   <span className="text-slate-300">Total Odds: </span>
                   <span className="font-extrabold text-[#FFB020] tabular-nums">
@@ -144,14 +148,14 @@ export default function MyBetsPage() {
                     <>
                       <span className="text-slate-300">Settled Return: </span>
                       <span className="font-black text-sm text-[#00E676] tabular-nums">
-                        {formatNGN(bet.payoutKobo)}
+                        {formatAmount(bet.payoutKobo, user?.wallet?.currency)}
                       </span>
                     </>
                   ) : (
                     <>
                       <span className="text-slate-300">Potential Return: </span>
                       <span className="font-bold text-white tabular-nums">
-                        {formatNGN(bet.potentialPayoutKobo)}
+                        {formatAmount(bet.potentialPayoutKobo, user?.wallet?.currency)}
                       </span>
                     </>
                   )}

@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { calculatePotentialPayoutKobo } from '@iczplay/shared';
+import { calculatePotentialPayoutKobo, formatMoney } from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { WalletService } from '../wallet/wallet.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -158,7 +158,7 @@ export class SettlementsService {
     const result = await this.prisma.$transaction(async (tx) => {
       // Atomic claim to prevent concurrent duplicate settlement
       const claimed = await tx.bet.updateMany({
-        where: { id: betId, status: { in: ['PENDING', 'PROCESSING'] } },
+        where: { id: betId, status: 'PENDING' },
         data: { status: 'PROCESSING' },
       });
       if (claimed.count === 0) return null;
@@ -242,9 +242,9 @@ export class SettlementsService {
       title: `Bet ${finalOutcome}: ${bet.reference}`,
       message:
         finalOutcome === 'WON'
-          ? `Congratulations! Your bet ${bet.reference} won ₦${(Number(payoutKobo) / 100).toLocaleString('en-NG')}.`
+          ? `Congratulations! Your bet ${bet.reference} won ${formatMoney(payoutKobo, result.wallet.currency)}.`
           : finalOutcome === 'VOID'
-            ? `Your bet ${bet.reference} was voided and ₦${(Number(payoutKobo) / 100).toLocaleString('en-NG')} was refunded.`
+            ? `Your bet ${bet.reference} was voided and ${formatMoney(payoutKobo, result.wallet.currency)} was refunded.`
             : `Your bet ${bet.reference} has been settled as lost.`,
     });
 

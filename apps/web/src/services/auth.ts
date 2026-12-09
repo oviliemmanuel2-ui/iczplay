@@ -31,6 +31,8 @@ export interface UserMe {
     state?: string;
     country: string;
     currency: string;
+    timezone?: string;
+    language?: string;
     notifyEmail: boolean;
     notifySms: boolean;
     notifyPush: boolean;
@@ -66,6 +68,10 @@ export async function registerCustomer(payload: {
   dateOfBirth: string;
   password: string;
   referralCode?: string;
+  country?: string;
+  currency?: string;
+  timezone?: string;
+  language?: string;
 }) {
   const data = await apiFetch<{
     accessToken: string;

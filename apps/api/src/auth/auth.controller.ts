@@ -42,6 +42,22 @@ class RegisterDto {
   @IsString()
   @IsOptional()
   referralCode?: string;
+
+  @IsString()
+  @IsOptional()
+  country?: string;
+
+  @IsString()
+  @IsOptional()
+  currency?: string;
+
+  @IsString()
+  @IsOptional()
+  timezone?: string;
+
+  @IsString()
+  @IsOptional()
+  language?: string;
 }
 
 class LoginDto {

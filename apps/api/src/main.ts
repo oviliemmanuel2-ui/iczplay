@@ -3,19 +3,17 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { buildHttpCorsOptions } from './common/cors.util';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
-  app.use(helmet());
-  const origins = (process.env.CORS_ORIGINS || 'http://localhost:3000,http://localhost:3002')
-    .split(',')
-    .map((o) => o.trim());
-
-  app.enableCors({
-    origin: origins,
-    credentials: true,
-  });
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
+  app.enableCors(buildHttpCorsOptions());
 
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(

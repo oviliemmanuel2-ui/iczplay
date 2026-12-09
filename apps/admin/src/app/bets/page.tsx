@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { formatNGN, formatOdds } from '@iczplay/shared';
+import { formatMoney, formatOdds } from '@iczplay/shared';
 import { adminFetch, AdminApiError } from '@/services/adminApi';
 
 interface AdminBet {
@@ -73,9 +73,9 @@ export default function AdminBetsPage() {
                 <td className="px-4 py-3 font-mono font-bold text-white">{b.reference}</td>
                 <td className="px-4 py-3 text-slate-200">{b.user.email}</td>
                 <td className="px-4 py-3 text-slate-200">{b.betType}</td>
-                <td className="px-4 py-3 tabular-nums font-bold text-white">{formatNGN(b.stakeKobo)}</td>
+                <td className="px-4 py-3 tabular-nums font-bold text-white">{formatMoney(b.stakeKobo, 'USD')}</td>
                 <td className="px-4 py-3 tabular-nums font-bold text-[#FFB020]">{formatOdds(b.combinedOddsScaled)}</td>
-                <td className="px-4 py-3 tabular-nums font-bold text-[#00E676]">{formatNGN(b.payoutKobo)}</td>
+                <td className="px-4 py-3 tabular-nums font-bold text-[#00E676]">{formatMoney(b.payoutKobo, 'USD')}</td>
                 <td className="px-4 py-3 font-extrabold">{b.status}</td>
                 <td className="px-4 py-3 text-right space-x-1">
                   {b.settlement && (

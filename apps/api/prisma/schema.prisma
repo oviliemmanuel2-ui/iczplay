@@ -1,9 +1,10 @@
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "mysql"
   url      = env("DATABASE_URL")
 }
 
@@ -60,11 +61,13 @@ model User {
 model UserProfile {
   id                  String   @id @default(cuid())
   userId              String   @unique
-  address             String?
+  address             String?  @db.Text
   city                String?
   state               String?
-  country             String   @default("Nigeria")
-  currency            String   @default("NGN")
+  country             String   @default("GB")
+  currency            String   @default("USD")
+  timezone            String   @default("UTC")
+  language            String   @default("en")
   notifyEmail         Boolean  @default(true)
   notifySms           Boolean  @default(true)
   notifyPush          Boolean  @default(true)
@@ -83,10 +86,10 @@ model UserVerification {
   fullNameOnDoc   String
   dateOfBirth     DateTime
   status          String    @default("PENDING") // UNVERIFIED | PENDING | VERIFIED | REJECTED
-  rejectionReason String?
+  rejectionReason String?   @db.Text
   reviewedBy      String?
   reviewedAt      DateTime?
-  metadata        String?   // JSON string
+  metadata        String?   @db.Text // JSON string
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -116,7 +119,7 @@ model UserDevice {
   userId      String
   fingerprint String
   deviceName  String?
-  userAgent   String?
+  userAgent   String?  @db.Text
   lastIp      String?
   lastSeenAt  DateTime @default(now())
   createdAt   DateTime @default(now())
@@ -131,8 +134,8 @@ model UserSecurityEvent {
   userId    String
   eventType String   // LOGIN_SUCCESS | LOGIN_FAILED | PASSWORD_CHANGED | 2FA_ENABLED | 2FA_DISABLED | KYC_SUBMITTED | SESSION_REVOKED
   ipAddress String?
-  userAgent String?
-  metadata  String?
+  userAgent String?  @db.Text
+  metadata  String?  @db.Text
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -166,7 +169,7 @@ model SportsDataSource {
   name       String
   isActive   Boolean   @default(true)
   lastSyncAt DateTime?
-  config     String?
+  config     String?   @db.Text
   createdAt  DateTime  @default(now())
 }
 
@@ -175,6 +178,8 @@ model Sport {
   slug         String        @unique
   name         String
   icon         String?
+  externalKey  String?
+  isEsports    Boolean       @default(false)
   displayOrder Int           @default(0)
   isActive     Boolean       @default(true)
   competitions Competition[]
@@ -182,18 +187,21 @@ model Sport {
 }
 
 model Competition {
-  id         String  @id @default(cuid())
-  sportId    String
-  slug       String  @unique
-  name       String
-  country    String
-  isFeatured Boolean @default(false)
-  isActive   Boolean @default(true)
+  id          String  @id @default(cuid())
+  sportId     String
+  slug        String  @unique
+  name        String
+  country     String
+  region      String  @default("GLOBAL")
+  externalKey String?
+  isFeatured  Boolean @default(false)
+  isActive    Boolean @default(true)
 
   sport  Sport   @relation(fields: [sportId], references: [id], onDelete: Cascade)
   events Event[]
 
   @@index([sportId])
+  @@index([region])
 }
 
 model Team {
@@ -201,7 +209,7 @@ model Team {
   name       String
   shortName  String
   country    String?
-  logoUrl    String?
+  logoUrl    String? @db.VarChar(512)
   homeEvents Event[] @relation("HomeTeam")
   awayEvents Event[] @relation("AwayTeam")
 
@@ -226,7 +234,10 @@ model Event {
   matchMinute     Int?
   period          String?   // 1H | HT | 2H | FT | Q1..Q4 | SET1..
   isFeatured      Boolean   @default(false)
-  statsJson       String?
+  providerCode    String?
+  lastSyncedAt    DateTime?
+  isSimulated     Boolean   @default(false)
+  statsJson       String?   @db.LongText
   settledAt       DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
@@ -242,6 +253,7 @@ model Event {
   @@index([sportId, status, startTime])
   @@index([competitionId])
   @@index([status, startTime])
+  @@index([providerCode, status])
 }
 
 model Market {
@@ -286,7 +298,7 @@ model OddsHistory {
   previousOddsScaled Int
   newOddsScaled      Int
   providerRef        String?
-  reason             String?
+  reason             String?  @db.Text
   createdAt          DateTime @default(now())
 
   selection Selection @relation(fields: [selectionId], references: [id], onDelete: Cascade)
@@ -379,7 +391,7 @@ model BetStatusHistory {
   betId      String
   fromStatus String?
   toStatus   String
-  reason     String?
+  reason     String?  @db.Text
   actorId    String?
   createdAt  DateTime @default(now())
 
@@ -409,7 +421,7 @@ model SettlementAdjustment {
   newOutcome      String
   previousPayout  BigInt
   newPayout       BigInt
-  reason          String
+  reason          String   @db.Text
   adminUserId     String
   ledgerTxId      String?
   createdAt       DateTime @default(now())
@@ -426,7 +438,7 @@ model SettlementAdjustment {
 model Wallet {
   id                  String   @id @default(cuid())
   userId              String   @unique
-  currency            String   @default("NGN")
+  currency            String   @default("USD")
   availableBalanceKobo BigInt  @default(0)
   reservedBalanceKobo  BigInt  @default(0)
   pendingDepositKobo   BigInt  @default(0)
@@ -444,7 +456,7 @@ model LedgerAccount {
   name        String
   accountType String   // ASSET | LIABILITY | REVENUE | EXPENSE
   userId      String?
-  currency    String   @default("NGN")
+  currency    String   @default("USD")
   balanceKobo BigInt   @default(0)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -460,8 +472,8 @@ model LedgerTransaction {
   reference   String   @unique
   type        String   // DEMO_DEPOSIT | BET_RESERVE | BET_WIN | BET_LOSS | BET_VOID_REFUND | SETTLEMENT_ADJUSTMENT | WITHDRAWAL_RESERVE | WITHDRAWAL_FINALIZE | WITHDRAWAL_REVERSAL | PROMO_BONUS
   status      String   @default("POSTED") // POSTED
-  description String
-  metadata    String?
+  description String   @db.Text
+  metadata    String?  @db.Text
   isDemo      Boolean  @default(true)
   createdAt   DateTime @default(now())
 
@@ -491,7 +503,7 @@ model PaymentProvider {
   name        String
   isDemo      Boolean  @default(true)
   isActive    Boolean  @default(true)
-  config      String?
+  config      String?  @db.Text
   createdAt   DateTime @default(now())
 }
 
@@ -503,7 +515,7 @@ model Deposit {
   providerCode String    @default("DEMO_GATEWAY")
   method       String    @default("DEMO_INSTANT") // DEMO_INSTANT | BANK_TRANSFER | CARD | VIRTUAL_ACCOUNT
   amountKobo   BigInt
-  currency     String    @default("NGN")
+  currency     String    @default("USD")
   status       String    @default("PENDING") // PENDING | COMPLETED | FAILED
   isDemo       Boolean   @default(true)
   ledgerTxId   String?
@@ -526,9 +538,9 @@ model Withdrawal {
   accountNumber   String
   accountName     String
   amountKobo      BigInt
-  currency        String    @default("NGN")
+  currency        String    @default("USD")
   status          String    @default("PENDING") // PENDING | PROCESSING | COMPLETED | REJECTED | FAILED
-  rejectionReason String?
+  rejectionReason String?   @db.Text
   reviewedBy      String?
   reviewedAt      DateTime?
   isDemo          Boolean   @default(true)
@@ -550,7 +562,7 @@ model PaymentWebhook {
   reference    String
   signature    String
   verified     Boolean
-  payload      String
+  payload      String   @db.LongText
   processed    Boolean  @default(false)
   createdAt    DateTime @default(now())
 
@@ -565,7 +577,7 @@ model AdminRole {
   id          String                @id @default(cuid())
   code        String                @unique
   name        String
-  description String
+  description String                @db.Text
   permissions AdminRolePermission[]
   users       AdminUser[]
 }
@@ -573,7 +585,7 @@ model AdminRole {
 model AdminPermission {
   id          String                @id @default(cuid())
   code        String                @unique
-  description String
+  description String                @db.Text
   roles       AdminRolePermission[]
 }
 
@@ -609,7 +621,7 @@ model AuditLog {
   action     String
   entityType String
   entityId   String
-  details    String?
+  details    String?  @db.LongText
   ipAddress  String?
   createdAt  DateTime @default(now())
 
@@ -620,8 +632,8 @@ model AuditLog {
 
 model SystemSetting {
   key         String   @id
-  value       String
-  description String?
+  value       String   @db.Text
+  description String?  @db.Text
   updatedBy   String?
   updatedAt   DateTime @updatedAt
 }
@@ -634,7 +646,7 @@ model Promotion {
   id                String    @id @default(cuid())
   code              String    @unique
   title             String
-  description       String
+  description       String    @db.Text
   type              String    // WELCOME_BONUS | FREE_BET | CASHBACK | ACCA_BOOST | DEPOSIT_MATCH
   bonusAmountKobo   BigInt
   minDepositKobo    BigInt    @default(0)
@@ -642,7 +654,7 @@ model Promotion {
   isActive          Boolean   @default(true)
   startsAt          DateTime  @default(now())
   endsAt            DateTime
-  terms             String
+  terms             String    @db.Text
   createdAt         DateTime  @default(now())
 
   claims PromotionClaim[]
@@ -682,10 +694,10 @@ model Notification {
   userId    String
   category  String   // AUTH | DEPOSIT | WITHDRAWAL | BET | SETTLEMENT | SECURITY | PROMO | KYC
   title     String
-  message   String
+  message   String   @db.Text
   channel   String   @default("IN_APP")
   isRead    Boolean  @default(false)
-  metadata  String?
+  metadata  String?  @db.Text
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -718,7 +730,7 @@ model SupportMessage {
   senderType String   // USER | ADMIN
   senderId   String
   senderName String
-  body       String
+  body       String   @db.Text
   createdAt  DateTime @default(now())
 
   ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
@@ -747,7 +759,7 @@ model SelfExclusion {
   id        String    @id @default(cuid())
   userId    String
   type      String    // TEMPORARY | PERMANENT
-  reason    String?
+  reason    String?   @db.Text
   startsAt  DateTime  @default(now())
   endsAt    DateTime?
   isActive  Boolean   @default(true)
@@ -763,14 +775,71 @@ model RiskAlert {
   userId      String?
   alertType   String    // HIGH_STAKE | RAPID_BETTING | UNUSUAL_WITHDRAWAL | MULTI_ACCOUNT | FAILED_LOGINS
   severity    String    // LOW | MEDIUM | HIGH | CRITICAL
-  description String
+  description String    @db.Text
   status      String    @default("OPEN") // OPEN | REVIEWING | RESOLVED | DISMISSED
   resolvedBy  String?
-  resolution  String?
+  resolution  String?   @db.Text
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   user User? @relation(fields: [userId], references: [id])
 
   @@index([status, severity])
+}
+
+// ==============================================================================
+// INTERNATIONAL MARKETS, CURRENCIES & SPORTS PROVIDER OBSERVABILITY
+// ==============================================================================
+
+model Country {
+  id               String   @id @default(cuid())
+  isoCode          String   @unique
+  name             String
+  region           String   // AFRICA | EUROPE | NORTH_AMERICA | SOUTH_AMERICA | ASIA | MIDDLE_EAST | OCEANIA
+  defaultCurrency  String
+  defaultTimezone  String
+  defaultLanguage  String   @default("en")
+  minAge           Int      @default(18)
+  bettingStatus    String   @default("DEMO_ONLY") // DEMO_ONLY | LICENSED | RESTRICTED | PENDING_LICENSE
+  realMoneyAllowed Boolean  @default(false)
+  isActive         Boolean  @default(true)
+  regulatoryNote   String?  @db.Text
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([region, isActive])
+  @@index([bettingStatus])
+}
+
+model Currency {
+  code               String   @id
+  symbol             String
+  name               String
+  decimals           Int      @default(2)
+  locale             String   @default("en-US")
+  rateToUsdScaled6   BigInt   @default(1000000)
+  minStakeMinor      BigInt   @default(100)
+  maxStakeMinor      BigInt   @default(5000000)
+  maxPayoutMinor     BigInt   @default(50000000)
+  minDepositMinor    BigInt   @default(500)
+  maxWithdrawalMinor BigInt   @default(2000000)
+  isActive           Boolean  @default(true)
+  rateUpdatedAt      DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+model ProviderHealthLog {
+  id           String   @id @default(cuid())
+  providerCode String
+  operation    String
+  status       String   // OK | UNCONFIGURED | ERROR | RATE_LIMITED
+  httpStatus   Int?
+  latencyMs    Int?
+  eventsSynced Int      @default(0)
+  oddsSynced   Int      @default(0)
+  errorMessage String?  @db.Text
+  createdAt    DateTime @default(now())
+
+  @@index([providerCode, createdAt])
+  @@index([status, createdAt])
 }

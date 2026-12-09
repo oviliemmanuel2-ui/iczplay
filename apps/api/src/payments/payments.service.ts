@@ -5,10 +5,12 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { formatMoney } from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { WalletService } from '../wallet/wallet.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ResponsibleGamblingService } from '../responsible-gambling/rg.service';
+import { InternationalService } from '../international/international.service';
 import {
   generateRef,
   signWebhookPayload,
@@ -22,6 +24,7 @@ export class PaymentsService {
     private readonly walletService: WalletService,
     private readonly notifications: NotificationsService,
     private readonly rg: ResponsibleGamblingService,
+    private readonly international: InternationalService,
   ) {}
 
   private get webhookSecret() {
@@ -48,13 +51,18 @@ export class PaymentsService {
     const flags = await this.getDemoModeFlags();
     if (dto.realMoneyRequested && (!flags.realMoneyEnabled || flags.demoMode)) {
       throw new ForbiddenException(
-        'Real-money deposits are disabled in Demo Mode pending Nigerian gaming licensing and payment gateway approval.',
+        'Real-money deposits are disabled in Demo Mode pending applicable gaming licensing and payment gateway approvals.',
       );
     }
 
+    const userWallet = await this.prisma.wallet.findUnique({ where: { userId } });
+    const currency = userWallet?.currency || 'USD';
+    const curLimits = await this.international.getCurrencyLimits(currency);
+
     const amountKobo = BigInt(Math.round(dto.amountKobo));
-    if (amountKobo < flags.minDepositKobo) {
-      throw new BadRequestException(`Minimum deposit is ₦${Number(flags.minDepositKobo) / 100}`);
+    const minDeposit = flags.minDepositKobo ?? curLimits.minDepositMinor;
+    if (amountKobo < minDeposit) {
+      throw new BadRequestException(`Minimum deposit is ${formatMoney(minDeposit, currency)}`);
     }
 
     await this.rg.assertCanDeposit(userId, amountKobo);
@@ -76,7 +84,7 @@ export class PaymentsService {
         providerCode,
         method: dto.method || 'DEMO_INSTANT',
         amountKobo,
-        currency: 'NGN',
+        currency,
         status: 'PENDING',
         isDemo: true,
       },
@@ -87,7 +95,7 @@ export class PaymentsService {
       reference: deposit.reference,
       providerRef: deposit.providerRef,
       amountKobo: Number(deposit.amountKobo),
-      currency: 'NGN',
+      currency,
     };
     const payloadStr = JSON.stringify(webhookPayload);
     const demoSignature = signWebhookPayload(payloadStr, this.webhookSecret);
@@ -169,6 +177,14 @@ export class PaymentsService {
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.deposit.updateMany({
+        where: { id: deposit.id, status: 'PENDING' },
+        data: { status: 'PROCESSING' },
+      });
+      if (claimed.count === 0) {
+        return null;
+      }
+
       const { ledgerTx, wallet } = await this.walletService.creditDemoDeposit(tx, {
         userId: deposit.userId,
         amountKobo: deposit.amountKobo,
@@ -193,12 +209,23 @@ export class PaymentsService {
       return { updatedDeposit, wallet };
     });
 
+    if (!result) {
+      const wallet = await this.walletService.getWallet(deposit.userId);
+      return {
+        idempotentReplay: true,
+        status: 'COMPLETED',
+        reference: deposit.reference,
+        amountKobo: Number(deposit.amountKobo),
+        wallet,
+      };
+    }
+
     this.walletService.emitWalletUpdate(deposit.userId, result.wallet);
     await this.notifications.create({
       userId: deposit.userId,
       category: 'DEPOSIT',
       title: 'Demo Deposit Credited',
-      message: `₦${(Number(deposit.amountKobo) / 100).toLocaleString('en-NG')} has been credited to your ICZPLAY demo wallet (Ref: ${deposit.reference}).`,
+      message: `${formatMoney(deposit.amountKobo, deposit.currency)} has been credited to your ICZPLAY demo wallet (Ref: ${deposit.reference}).`,
     });
 
     return {
@@ -251,17 +278,24 @@ export class PaymentsService {
       throw new ForbiddenException('Real-money withdrawals are disabled in Demo Mode');
     }
 
-    const amountKobo = BigInt(Math.round(dto.amountKobo));
-    if (amountKobo < 100000n) {
-      throw new BadRequestException('Minimum withdrawal is ₦1,000');
-    }
-    if (amountKobo > flags.maxWithdrawalKobo) {
-      throw new BadRequestException(`Maximum withdrawal is ₦${Number(flags.maxWithdrawalKobo) / 100}`);
-    }
-
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      include: { wallet: true },
+    });
     if (user.status !== 'ACTIVE') {
       throw new ForbiddenException(`Withdrawals unavailable while account status is ${user.status}`);
+    }
+
+    const currency = user.wallet?.currency || 'USD';
+    const curLimits = await this.international.getCurrencyLimits(currency);
+    const amountKobo = BigInt(Math.round(dto.amountKobo));
+    const minWithdrawal = curLimits.minDepositMinor > 0n ? curLimits.minDepositMinor : 1000n;
+    const maxWithdrawal = flags.maxWithdrawalKobo ?? curLimits.maxWithdrawalMinor;
+    if (amountKobo < minWithdrawal) {
+      throw new BadRequestException(`Minimum withdrawal is ${formatMoney(minWithdrawal, currency)}`);
+    }
+    if (amountKobo > maxWithdrawal) {
+      throw new BadRequestException(`Maximum withdrawal is ${formatMoney(maxWithdrawal, currency)}`);
     }
 
     const bankAccount = await this.prisma.bankAccount.findFirst({
@@ -292,19 +326,20 @@ export class PaymentsService {
           accountNumber: bankAccount.accountNumber,
           accountName: bankAccount.accountName,
           amountKobo,
+          currency,
           status: 'PENDING',
           isDemo: true,
           reserveTxId: ledgerTx.id,
         },
       });
 
-      if (amountKobo >= 100000000n) {
+      if (amountKobo >= curLimits.maxWithdrawalMinor / 2n) {
         await tx.riskAlert.create({
           data: {
             userId,
             alertType: 'UNUSUAL_WITHDRAWAL',
             severity: 'HIGH',
-            description: `Large withdrawal request of ₦${Number(amountKobo) / 100} (${reference})`,
+            description: `Large withdrawal request of ${formatMoney(amountKobo, currency)} (${reference})`,
           },
         });
       }
@@ -317,7 +352,7 @@ export class PaymentsService {
       userId,
       category: 'WITHDRAWAL',
       title: 'Withdrawal Request Submitted',
-      message: `Your withdrawal of ₦${(Number(amountKobo) / 100).toLocaleString('en-NG')} (${reference}) has reserved funds and is pending review.`,
+      message: `Your withdrawal of ${formatMoney(amountKobo, currency)} (${reference}) has reserved funds and is pending review.`,
     });
 
     return {

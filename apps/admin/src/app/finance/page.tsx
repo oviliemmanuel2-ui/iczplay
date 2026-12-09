@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { formatNGN } from '@iczplay/shared';
+import { formatMoney } from '@iczplay/shared';
 import { adminFetch, AdminApiError } from '@/services/adminApi';
 
 interface ReconciliationResult {
@@ -22,12 +22,13 @@ export default function AdminFinancePage() {
       bankName: string;
       accountNumber: string;
       amountKobo: number;
+      currency?: string;
       status: string;
       user: { email: string; fullName: string };
     }>
   >([]);
   const [deposits, setDeposits] = useState<
-    Array<{ id: string; reference: string; providerCode: string; amountKobo: number; status: string; user: { email: string } }>
+    Array<{ id: string; reference: string; providerCode: string; amountKobo: number; currency?: string; status: string; user: { email: string } }>
   >([]);
   const [ledger, setLedger] = useState<
     Array<{
@@ -114,13 +115,13 @@ export default function AdminFinancePage() {
           <div>
             <div className="font-semibold text-[#1E2B43]">Total Debits</div>
             <div className="font-black text-[#101C35] text-sm mt-0.5 tabular-nums">
-              {formatNGN(reconciliation.totalDebitsKobo)}
+              {formatMoney(reconciliation.totalDebitsKobo, 'USD')}
             </div>
           </div>
           <div>
             <div className="font-semibold text-[#1E2B43]">Total Credits</div>
             <div className="font-black text-[#101C35] text-sm mt-0.5 tabular-nums">
-              {formatNGN(reconciliation.totalCreditsKobo)}
+              {formatMoney(reconciliation.totalCreditsKobo, 'USD')}
             </div>
           </div>
           <div>
@@ -147,7 +148,9 @@ export default function AdminFinancePage() {
                 </div>
               </div>
               <div className="flex items-center gap-3">
-                <span className="font-bold text-[#FFB020] tabular-nums">{formatNGN(w.amountKobo)}</span>
+                <span className="font-bold text-[#FFB020] tabular-nums">
+                  {formatMoney(w.amountKobo, w.currency || 'USD')}
+                </span>
                 <span className="text-slate-200 font-semibold">{w.status}</span>
                 {w.status === 'PENDING' && (
                   <>
@@ -185,7 +188,9 @@ export default function AdminFinancePage() {
                   <div className="text-slate-300">{d.user.email} · {d.providerCode}</div>
                 </div>
                 <div className="text-right">
-                  <div className="font-extrabold text-[#00E676] tabular-nums">{formatNGN(d.amountKobo)}</div>
+                  <div className="font-extrabold text-[#00E676] tabular-nums">
+                    {formatMoney(d.amountKobo, d.currency || 'USD')}
+                  </div>
                   <div className="text-slate-300">{d.status}</div>
                 </div>
               </div>
@@ -212,7 +217,7 @@ export default function AdminFinancePage() {
                       key={e.id}
                       className="rounded-md border border-[#2D3F61] bg-[#0B1427] px-2 py-0.5 text-[10px] text-slate-200"
                     >
-                      {e.direction} {e.account.code}: {formatNGN(e.amountKobo)}
+                      {e.direction} {e.account.code}: {formatMoney(e.amountKobo, 'USD')}
                     </span>
                   ))}
                 </div>

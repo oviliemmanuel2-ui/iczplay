@@ -1,13 +1,17 @@
 import * as path from 'path';
-import * as fs from 'fs';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import * as bcrypt from 'bcryptjs';
 
-const testDbPath = path.resolve(__dirname, '../prisma/test-e2e.db');
-process.env.DATABASE_URL = `file:${testDbPath}`;
+const testDatabaseUrl =
+  process.env.TEST_DATABASE_URL ||
+  (process.env.DATABASE_URL?.startsWith('mysql://') ? process.env.DATABASE_URL : '');
+
+if (testDatabaseUrl) {
+  process.env.DATABASE_URL = testDatabaseUrl;
+}
 process.env.NODE_ENV = 'test';
 process.env.DEMO_MODE = 'true';
 process.env.REAL_MONEY_ENABLED = 'false';
@@ -17,6 +21,53 @@ process.env.WEBHOOK_SECRET = 'e2e-webhook-secret';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { signWebhookPayload } from '../src/common/crypto.util';
+
+const ICZPLAY_TABLES_IN_RESET_ORDER = [
+  'SettlementAdjustment',
+  'Settlement',
+  'BetStatusHistory',
+  'BetSelection',
+  'BetSlipItem',
+  'BetSlip',
+  'Bet',
+  'LedgerEntry',
+  'LedgerTransaction',
+  'LedgerAccount',
+  'PaymentWebhook',
+  'Deposit',
+  'Withdrawal',
+  'PaymentProvider',
+  'OddsHistory',
+  'Selection',
+  'Market',
+  'Event',
+  'Team',
+  'Competition',
+  'Sport',
+  'SportsDataSource',
+  'PromotionClaim',
+  'Promotion',
+  'Referral',
+  'Notification',
+  'SupportMessage',
+  'SupportTicket',
+  'ResponsibleGamblingLimit',
+  'SelfExclusion',
+  'RiskAlert',
+  'BankAccount',
+  'UserSecurityEvent',
+  'UserDevice',
+  'UserSession',
+  'UserVerification',
+  'UserProfile',
+  'User',
+  'AdminRolePermission',
+  'AdminUser',
+  'AdminPermission',
+  'AdminRole',
+  'AuditLog',
+  'SystemSetting',
+];
 
 jest.setTimeout(30000);
 
@@ -38,13 +89,31 @@ describe('ICZPLAY Full End-to-End Platform Workflows (API + Ledger + Betting + A
   let event3Id: string;
 
   beforeAll(async () => {
-    if (fs.existsSync(testDbPath)) fs.unlinkSync(testDbPath);
-    const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-    execSync(`${npxBin} prisma db push --schema=prisma/schema.prisma --skip-generate`, {
-      cwd: path.resolve(__dirname, '..'),
-      env: { ...process.env, DATABASE_URL: `file:${testDbPath}` },
-      stdio: 'pipe',
-    });
+    if (!testDatabaseUrl || !testDatabaseUrl.startsWith('mysql://')) {
+      throw new Error(
+        'E2E tests require a dedicated MySQL database URL via TEST_DATABASE_URL (or mysql:// DATABASE_URL).',
+      );
+    }
+
+    const parsedUrl = new URL(testDatabaseUrl);
+    const dbName = parsedUrl.pathname.replace(/^\//, '').toLowerCase();
+    if (!/(test|dev|local)/.test(dbName) && process.env.ALLOW_E2E_DB_RESET !== 'true') {
+      throw new Error(
+        `Refusing to reset non-test database "${dbName}". Use a test/dev MySQL database or set ALLOW_E2E_DB_RESET=true.`,
+      );
+    }
+
+    const apiDir = path.resolve(__dirname, '..');
+    const prismaCliPath = require.resolve('prisma/build/index.js', { paths: [apiDir] });
+    execFileSync(
+      process.execPath,
+      [prismaCliPath, 'migrate', 'deploy', '--schema=prisma/schema.prisma'],
+      {
+        cwd: apiDir,
+        env: { ...process.env, DATABASE_URL: testDatabaseUrl },
+        stdio: 'pipe',
+      },
+    );
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
@@ -58,6 +127,15 @@ describe('ICZPLAY Full End-to-End Platform Workflows (API + Ledger + Betting + A
     await app.init();
 
     prisma = app.get(PrismaService);
+
+    await prisma.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 0');
+    try {
+      for (const table of ICZPLAY_TABLES_IN_RESET_ORDER) {
+        await prisma.$executeRawUnsafe(`TRUNCATE TABLE \`${table}\``);
+      }
+    } finally {
+      await prisma.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 1');
+    }
 
     // Seed minimal operational baseline for E2E test
     await prisma.systemSetting.createMany({
@@ -200,13 +278,6 @@ describe('ICZPLAY Full End-to-End Platform Workflows (API + Ledger + Betting + A
 
   afterAll(async () => {
     if (app) await app.close();
-    for (const suffix of ['', '-wal', '-shm']) {
-      try {
-        if (fs.existsSync(`${testDbPath}${suffix}`)) fs.unlinkSync(`${testDbPath}${suffix}`);
-      } catch {
-        // Windows SQLite file handle release delay
-      }
-    }
   }, 15000);
 
   test('1. Enforces 18+ age restriction and registers adult customer', async () => {

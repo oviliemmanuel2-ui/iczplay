@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { getStoredTokens, WS_URL } from '@/services/api';
 import { useAuth } from './AuthContext';
+import { useLocale } from './LocaleContext';
 import { useToast } from './ToastContext';
 import { WalletSummary } from '@/services/auth';
 
@@ -43,6 +44,7 @@ const SocketContext = createContext<SocketContextValue>({
 
 export function SocketProvider({ children }: { children: React.ReactNode }) {
   const { user, updateWallet } = useAuth();
+  const { formatAmount } = useLocale();
   const { pushToast } = useToast();
   const [socket, setSocket] = useState<Socket | null>(null);
   const [connected, setConnected] = useState(false);
@@ -51,12 +53,19 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
   const [marketStatuses, setMarketStatuses] = useState<Record<string, string>>({});
 
   useEffect(() => {
+    if (process.env.NEXT_PUBLIC_WS_ENABLED === 'false') {
+      setSocket(null);
+      setConnected(false);
+      return;
+    }
+
     const { accessToken } = getStoredTokens();
     const s = io(WS_URL, {
       auth: accessToken ? { token: accessToken } : undefined,
       reconnection: true,
-      reconnectionDelay: 1500,
-      reconnectionAttempts: Infinity,
+      reconnectionDelay: 2000,
+      reconnectionDelayMax: 15000,
+      reconnectionAttempts: 5,
       transports: ['websocket', 'polling'],
     });
 
@@ -82,7 +91,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     s.on('bet:settled', (payload: { reference: string; outcome: string; payoutKobo: number }) => {
       pushToast(
         `Bet Settled: ${payload.outcome}`,
-        `${payload.reference} ${payload.outcome === 'WON' ? `won ₦${(payload.payoutKobo / 100).toLocaleString('en-NG')}` : ''}`,
+        `${payload.reference} ${payload.outcome === 'WON' ? `won ${formatAmount(payload.payoutKobo, user?.wallet?.currency)}` : ''}`,
         payload.outcome === 'WON' ? 'success' : 'info',
       );
     });
@@ -95,7 +104,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     return () => {
       s.disconnect();
     };
-  }, [user?.id, updateWallet, pushToast]);
+  }, [user?.id, user?.wallet?.currency, updateWallet, formatAmount, pushToast]);
 
   return (
     <SocketContext.Provider value={{ socket, connected, latestOdds, latestScores, marketStatuses }}>

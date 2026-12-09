@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { formatNGN } from '@iczplay/shared';
+import { formatMoney } from '@iczplay/shared';
 import { adminFetch, AdminApiError } from '@/services/adminApi';
 
 interface CustomerRow {
@@ -12,7 +12,7 @@ interface CustomerRow {
   status: string;
   kycStatus: string;
   betsCount: number;
-  wallet: { availableBalanceKobo: number; reservedBalanceKobo: number } | null;
+  wallet: { currency?: string; availableBalanceKobo: number; reservedBalanceKobo: number } | null;
   createdAt: string;
 }
 
@@ -98,10 +98,10 @@ export default function AdminCustomersPage() {
                 <td className="px-4 py-3 text-slate-200">{c.kycStatus}</td>
                 <td className="px-4 py-3 tabular-nums">{c.betsCount}</td>
                 <td className="px-4 py-3 tabular-nums font-bold text-white">
-                  {formatNGN(c.wallet?.availableBalanceKobo ?? 0)}
+                  {formatMoney(c.wallet?.availableBalanceKobo ?? 0, c.wallet?.currency || 'USD')}
                 </td>
                 <td className="px-4 py-3 tabular-nums font-bold text-[#FFB020]">
-                  {formatNGN(c.wallet?.reservedBalanceKobo ?? 0)}
+                  {formatMoney(c.wallet?.reservedBalanceKobo ?? 0, c.wallet?.currency || 'USD')}
                 </td>
                 <td className="px-4 py-3 text-right space-x-1.5">
                   <button

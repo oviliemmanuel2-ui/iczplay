@@ -18,12 +18,14 @@ import {
   Settings,
   LogOut,
   ExternalLink,
+  Globe2,
 } from 'lucide-react';
 import { AdminAuthProvider, useAdminAuth } from '@/contexts/AdminAuthContext';
 import { WEB_URL } from '@/services/adminApi';
 
 const MENU = [
   { href: '/', label: 'Overview', icon: LayoutDashboard },
+  { href: '/international', label: 'International & Feeds', icon: Globe2 },
   { href: '/customers', label: 'Customers', icon: Users },
   { href: '/kyc', label: 'KYC Queue', icon: FileCheck2 },
   { href: '/sports', label: 'Sports & Odds', icon: Trophy },

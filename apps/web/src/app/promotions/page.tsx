@@ -2,8 +2,8 @@
 
 import React, { useEffect, useState } from 'react';
 import { Gift, Users, CheckCircle2, Crown } from 'lucide-react';
-import { formatNGN } from '@iczplay/shared';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLocale } from '@/contexts/LocaleContext';
 import { useToast } from '@/contexts/ToastContext';
 import { ApiError } from '@/services/api';
 import {
@@ -15,6 +15,7 @@ import {
 
 export default function PromotionsPage() {
   const { user, refreshUser } = useAuth();
+  const { formatAmount } = useLocale();
   const { pushToast } = useToast();
   const [promos, setPromos] = useState<PromotionItem[]>([]);
   const [promoCodeInput, setPromoCodeInput] = useState('');
@@ -121,7 +122,7 @@ export default function PromotionsPage() {
                 <div>
                   <span className="text-[11px] text-slate-300">Bonus Value: </span>
                   <span className="text-base font-black text-[#00E676] tabular-nums">
-                    {formatNGN(p.bonusAmountKobo)}
+                    {formatAmount(p.bonusAmountKobo, user?.wallet?.currency)}
                   </span>
                 </div>
                 {p.claimed ? (
@@ -165,7 +166,7 @@ export default function PromotionsPage() {
                 >
                   <span className="text-white font-semibold">{r.referredUser.fullName}</span>
                   <span className="text-[#00E676] font-extrabold">
-                    {formatNGN(r.bonusKobo)} ({r.status})
+                    {formatAmount(r.bonusKobo, user?.wallet?.currency)} ({r.status})
                   </span>
                 </div>
               ))}

@@ -1,25 +1,17 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
-  constructor() {
-    const dbUrl = process.env.DATABASE_URL || '';
-    const postgresUrl = process.env.POSTGRES_URL;
-    super(
-      dbUrl.startsWith('prisma+postgres://') && postgresUrl
-        ? { datasources: { db: { url: postgresUrl } } }
-        : undefined,
-    );
-  }
+  private readonly logger = new Logger(PrismaService.name);
 
   async onModuleInit() {
-    await this.$connect();
-    const url = process.env.DATABASE_URL || '';
-    if (url.startsWith('file:')) {
-      await this.$queryRawUnsafe('PRAGMA journal_mode=WAL;');
-      await this.$queryRawUnsafe('PRAGMA busy_timeout=5000;');
-      await this.$queryRawUnsafe('PRAGMA foreign_keys=ON;');
+    try {
+      await this.$connect();
+    } catch (err) {
+      this.logger.error(
+        `Database connection deferred on startup: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 

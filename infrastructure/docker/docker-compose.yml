@@ -1,22 +1,24 @@
 version: '3.9'
 
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: iczplay-postgres
+  mysql:
+    image: mysql:8.4
+    container_name: iczplay-mysql
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     environment:
-      POSTGRES_USER: iczplay
-      POSTGRES_PASSWORD: iczplay_secret_password
-      POSTGRES_DB: iczplay
+      MYSQL_ROOT_PASSWORD: iczplay_root_password
+      MYSQL_DATABASE: iczplay
+      MYSQL_USER: iczplay
+      MYSQL_PASSWORD: iczplay_secret_password
     ports:
-      - '5432:5432'
+      - '3306:3306'
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - mysqldata:/var/lib/mysql
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U iczplay']
+      test: ['CMD', 'mysqladmin', 'ping', '-h', 'localhost', '-u', 'iczplay', '-piczplay_secret_password']
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   redis:
     image: redis:7-alpine
@@ -34,7 +36,7 @@ services:
       PORT: 4000
       DEMO_MODE: 'true'
       REAL_MONEY_ENABLED: 'false'
-      DATABASE_URL: postgresql://iczplay:iczplay_secret_password@postgres:5432/iczplay?schema=public
+      DATABASE_URL: mysql://iczplay:iczplay_secret_password@mysql:3306/iczplay
       REDIS_URL: redis://redis:6379
       JWT_ACCESS_SECRET: change-me-in-production-access
       JWT_REFRESH_SECRET: change-me-in-production-refresh
@@ -44,7 +46,7 @@ services:
     ports:
       - '4000:4000'
     depends_on:
-      postgres:
+      mysql:
         condition: service_healthy
       redis:
         condition: service_started
@@ -79,4 +81,4 @@ services:
       - api
 
 volumes:
-  pgdata:
+  mysqldata:

@@ -1,9 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
+import { formatMoney } from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { LedgerService } from '../ledger/ledger.service';
 import { WalletService } from '../wallet/wallet.service';
 import { SportsService } from '../sports/sports.service';
+import { SportsSyncService } from '../sports/sports-sync.service';
 import { SettlementsService } from '../settlements/settlements.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../audit/audit.service';
@@ -18,6 +20,7 @@ export class AdminService {
     private readonly ledger: LedgerService,
     private readonly walletService: WalletService,
     private readonly sportsService: SportsService,
+    private readonly sportsSyncService: SportsSyncService,
     private readonly settlementsService: SettlementsService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
@@ -472,6 +475,14 @@ export class AdminService {
     }
 
     const { updated, wallet } = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.withdrawal.updateMany({
+        where: { id, status: 'PENDING' },
+        data: { status: 'PROCESSING' },
+      });
+      if (claimed.count === 0) {
+        throw new BadRequestException('Withdrawal has already been processed');
+      }
+
       const { ledgerTx, wallet: updatedWallet } = await this.walletService.finalizeWithdrawal(tx, {
         userId: w.userId,
         amountKobo: w.amountKobo,
@@ -505,7 +516,7 @@ export class AdminService {
       userId: w.userId,
       category: 'WITHDRAWAL',
       title: 'Demo Withdrawal Approved',
-      message: `Your withdrawal ${w.reference} (₦${(Number(w.amountKobo) / 100).toLocaleString('en-NG')}) has been finalized.`,
+      message: `Your withdrawal ${w.reference} (${formatMoney(w.amountKobo, w.currency)}) has been finalized.`,
     });
 
     return { ...updated, amountKobo: Number(updated.amountKobo), wallet };
@@ -519,6 +530,14 @@ export class AdminService {
     }
 
     const { updated, wallet } = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.withdrawal.updateMany({
+        where: { id, status: 'PENDING' },
+        data: { status: 'PROCESSING' },
+      });
+      if (claimed.count === 0) {
+        throw new BadRequestException('Withdrawal has already been processed');
+      }
+
       const { ledgerTx, wallet: updatedWallet } = await this.walletService.reverseWithdrawal(tx, {
         userId: w.userId,
         amountKobo: w.amountKobo,
@@ -802,5 +821,138 @@ export class AdminService {
       ipAddress: ip,
     });
     return setting;
+  }
+
+  // International Countries, Currencies & Sports Provider Monitoring
+  async listCountries() {
+    return this.prisma.country.findMany({
+      orderBy: [{ region: 'asc' }, { name: 'asc' }],
+    });
+  }
+
+  async updateCountry(
+    isoCode: string,
+    dto: {
+      bettingStatus?: string;
+      realMoneyAllowed?: boolean;
+      isActive?: boolean;
+      minAge?: number;
+      defaultCurrency?: string;
+      regulatoryNote?: string;
+    },
+    admin: JwtAdminPayload,
+    ip?: string,
+  ) {
+    const code = isoCode.trim().toUpperCase();
+    const updated = await this.prisma.country.update({
+      where: { isoCode: code },
+      data: {
+        ...(dto.bettingStatus !== undefined ? { bettingStatus: dto.bettingStatus } : {}),
+        ...(dto.realMoneyAllowed !== undefined ? { realMoneyAllowed: dto.realMoneyAllowed } : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.minAge !== undefined ? { minAge: dto.minAge } : {}),
+        ...(dto.defaultCurrency !== undefined ? { defaultCurrency: dto.defaultCurrency } : {}),
+        ...(dto.regulatoryNote !== undefined ? { regulatoryNote: dto.regulatoryNote } : {}),
+      },
+    });
+    await this.audit.log({
+      actorType: 'ADMIN',
+      actorId: admin.sub,
+      actorEmail: admin.email,
+      action: 'COUNTRY_UPDATED',
+      entityType: 'Country',
+      entityId: code,
+      details: dto,
+      ipAddress: ip,
+    });
+    return updated;
+  }
+
+  async listCurrencies() {
+    const items = await this.prisma.currency.findMany({ orderBy: { code: 'asc' } });
+    return items.map((c) => ({
+      ...c,
+      rateToUsdScaled6: Number(c.rateToUsdScaled6),
+      minStakeMinor: Number(c.minStakeMinor),
+      maxStakeMinor: Number(c.maxStakeMinor),
+      maxPayoutMinor: Number(c.maxPayoutMinor),
+      minDepositMinor: Number(c.minDepositMinor),
+      maxWithdrawalMinor: Number(c.maxWithdrawalMinor),
+    }));
+  }
+
+  async updateCurrency(
+    code: string,
+    dto: {
+      isActive?: boolean;
+      rateToUsdScaled6?: number;
+      minStakeMinor?: number;
+      maxStakeMinor?: number;
+      maxPayoutMinor?: number;
+      minDepositMinor?: number;
+      maxWithdrawalMinor?: number;
+    },
+    admin: JwtAdminPayload,
+    ip?: string,
+  ) {
+    const curCode = code.trim().toUpperCase();
+    const updated = await this.prisma.currency.update({
+      where: { code: curCode },
+      data: {
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.rateToUsdScaled6 !== undefined
+          ? { rateToUsdScaled6: BigInt(Math.round(dto.rateToUsdScaled6)), rateUpdatedAt: new Date() }
+          : {}),
+        ...(dto.minStakeMinor !== undefined ? { minStakeMinor: BigInt(Math.round(dto.minStakeMinor)) } : {}),
+        ...(dto.maxStakeMinor !== undefined ? { maxStakeMinor: BigInt(Math.round(dto.maxStakeMinor)) } : {}),
+        ...(dto.maxPayoutMinor !== undefined ? { maxPayoutMinor: BigInt(Math.round(dto.maxPayoutMinor)) } : {}),
+        ...(dto.minDepositMinor !== undefined ? { minDepositMinor: BigInt(Math.round(dto.minDepositMinor)) } : {}),
+        ...(dto.maxWithdrawalMinor !== undefined
+          ? { maxWithdrawalMinor: BigInt(Math.round(dto.maxWithdrawalMinor)) }
+          : {}),
+      },
+    });
+    await this.audit.log({
+      actorType: 'ADMIN',
+      actorId: admin.sub,
+      actorEmail: admin.email,
+      action: 'CURRENCY_UPDATED',
+      entityType: 'Currency',
+      entityId: curCode,
+      details: dto,
+      ipAddress: ip,
+    });
+    return {
+      ...updated,
+      rateToUsdScaled6: Number(updated.rateToUsdScaled6),
+      minStakeMinor: Number(updated.minStakeMinor),
+      maxStakeMinor: Number(updated.maxStakeMinor),
+      maxPayoutMinor: Number(updated.maxPayoutMinor),
+      minDepositMinor: Number(updated.minDepositMinor),
+      maxWithdrawalMinor: Number(updated.maxWithdrawalMinor),
+    };
+  }
+
+  async getProvidersStatus() {
+    return this.sportsSyncService.getProvidersSummary();
+  }
+
+  async checkProvidersHealth() {
+    return this.sportsSyncService.checkProvidersHealth();
+  }
+
+  async triggerProviderSync(sportSlug: string | undefined, admin: JwtAdminPayload, ip?: string) {
+    const results = await this.sportsSyncService.syncAllProviders(sportSlug);
+    await this.audit.log({
+      actorType: 'ADMIN',
+      actorId: admin.sub,
+      actorEmail: admin.email,
+      action: 'SPORTS_PROVIDER_SYNC',
+      entityType: 'SportsDataSource',
+      entityId: sportSlug || 'ALL',
+      details: { results },
+      ipAddress: ip,
+    });
+    return { syncedAt: new Date().toISOString(), results };
   }
 }

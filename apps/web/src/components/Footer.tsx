@@ -10,27 +10,27 @@ export function Footer() {
         <div className="space-y-3.5">
           <IczPlayLogo size="sm" />
           <p className="leading-relaxed text-slate-300">
-            ICZPLAY — Independent Proprietary Sportsbook Platform. Built for the Game. Designed for the Future.
+            ICZPLAY — Independent International Sportsbook Platform. Built for the Game. Designed for the Future.
           </p>
           <div className="inline-flex items-center gap-2 rounded-lg border border-[#FFB020]/40 bg-[#FFB020]/10 px-3 py-1.5 text-[#FFB020] font-bold">
-            18+ ONLY · Play Responsibly
+            18+ / Legal Age ONLY · Play Responsibly
           </div>
         </div>
 
         <div className="space-y-2.5">
           <h4 className="text-white font-bold uppercase tracking-wider">Sportsbook</h4>
           <ul className="space-y-2">
-            <li><Link href="/live" className="hover:text-[#00E676] transition">Live Betting</Link></li>
+            <li><Link href="/live" className="hover:text-[#00E676] transition">Live Match Centre</Link></li>
             <li><Link href="/football" className="hover:text-[#00E676] transition">Football</Link></li>
             <li><Link href="/basketball" className="hover:text-[#00E676] transition">Basketball</Link></li>
-            <li><Link href="/matches" className="hover:text-[#00E676] transition">Upcoming Fixtures</Link></li>
+            <li><Link href="/matches" className="hover:text-[#00E676] transition">Fixtures &amp; Calendar</Link></li>
           </ul>
         </div>
 
         <div className="space-y-2.5">
           <h4 className="text-white font-bold uppercase tracking-wider">Account &amp; Help</h4>
           <ul className="space-y-2">
-            <li><Link href="/wallet" className="hover:text-[#00E676] transition">ICZPLAY Wallet</Link></li>
+            <li><Link href="/wallet" className="hover:text-[#00E676] transition">Multi-Currency Wallet</Link></li>
             <li><Link href="/my-bets" className="hover:text-[#00E676] transition">My Bets</Link></li>
             <li><Link href="/account" className="hover:text-[#00E676] transition">Responsible Gambling &amp; KYC</Link></li>
             <li><Link href="/support" className="hover:text-[#00E676] transition">Customer Support &amp; FAQ</Link></li>
@@ -40,7 +40,7 @@ export function Footer() {
         <div className="space-y-2.5">
           <h4 className="text-white font-bold uppercase tracking-wider">Compliance &amp; Operations</h4>
           <p className="leading-relaxed text-slate-300">
-            Operated in Demo Mode using virtual NGN (₦) balances. Real-money betting remains disabled until all Nigerian regulatory licenses and payment approvals are obtained.
+            Operated in Demo Mode using virtual multi-currency balances. Real-money betting remains disabled in each jurisdiction until all applicable gaming licenses and payment approvals are obtained.
           </p>
           <a
             href={ADMIN_URL}

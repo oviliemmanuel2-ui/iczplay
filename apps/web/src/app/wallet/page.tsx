@@ -3,8 +3,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Wallet, ArrowDownLeft, ArrowUpRight, Building2, Trash2, Loader2 } from 'lucide-react';
-import { formatNGN, nairaToKobo } from '@iczplay/shared';
+import { getCurrencyConfig, majorToMinorUnits } from '@iczplay/shared';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLocale } from '@/contexts/LocaleContext';
 import { useToast } from '@/contexts/ToastContext';
 import { ApiError } from '@/services/api';
 import {
@@ -27,6 +28,7 @@ import { WalletSummary } from '@/services/auth';
 
 export default function WalletPage() {
   const { user, loading: authLoading, updateWallet } = useAuth();
+  const { currency, formatAmount, formatMatchTime } = useLocale();
   const { pushToast } = useToast();
 
   const [wallet, setWallet] = useState<WalletSummary | null>(null);
@@ -37,17 +39,21 @@ export default function WalletPage() {
   const [activeTab, setActiveTab] = useState<'deposit' | 'withdraw' | 'ledger'>('deposit');
   const [loading, setLoading] = useState(true);
 
-  const [depositNaira, setDepositNaira] = useState('5000');
+  const activeCurrency = wallet?.currency || user?.wallet?.currency || currency;
+  const activeCurrencyCfg = getCurrencyConfig(activeCurrency);
+  const quickDepositAmounts = activeCurrencyCfg.quickStakesMajor;
+
+  const [depositNaira, setDepositNaira] = useState('100');
   const [depositProvider, setDepositProvider] = useState('DEMO_GATEWAY');
   const [depositMethod, setDepositMethod] = useState('DEMO_INSTANT');
   const [depositing, setDepositing] = useState(false);
 
-  const [withdrawNaira, setWithdrawNaira] = useState('2000');
+  const [withdrawNaira, setWithdrawNaira] = useState('50');
   const [selectedBankId, setSelectedBankId] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
 
-  const [bankName, setBankName] = useState('GTBank (Demo Sandbox)');
-  const [bankCode, setBankCode] = useState('058');
+  const [bankName, setBankName] = useState('International Clearing Bank (Demo)');
+  const [bankCode, setBankCode] = useState('INTL01');
   const [accountNumber, setAccountNumber] = useState('');
   const [accountName, setAccountName] = useState('');
   const [addingBank, setAddingBank] = useState(false);
@@ -95,7 +101,7 @@ export default function WalletPage() {
     e.preventDefault();
     setDepositing(true);
     try {
-      const amountKobo = nairaToKobo(depositNaira);
+      const amountKobo = majorToMinorUnits(depositNaira, activeCurrency);
       const init = await initiateDeposit({
         amountKobo,
         providerCode: depositProvider,
@@ -106,7 +112,7 @@ export default function WalletPage() {
       updateWallet(confirmed.wallet);
       pushToast(
         'Demo Deposit Credited',
-        `${formatNGN(amountKobo)} credited via HMAC-verified demo webhook.`,
+        `${formatAmount(amountKobo, activeCurrency)} credited via HMAC-verified demo webhook.`,
         'success',
       );
       await loadAll();
@@ -125,13 +131,13 @@ export default function WalletPage() {
     }
     setWithdrawing(true);
     try {
-      const amountKobo = nairaToKobo(withdrawNaira);
+      const amountKobo = majorToMinorUnits(withdrawNaira, activeCurrency);
       const res = await requestWithdrawal({ amountKobo, bankAccountId: selectedBankId });
       setWallet(res.wallet);
       updateWallet(res.wallet);
       pushToast(
         'Withdrawal Requested',
-        `${formatNGN(amountKobo)} reserved pending finance approval.`,
+        `${formatAmount(amountKobo, activeCurrency)} reserved pending finance approval.`,
         'success',
       );
       await loadAll();
@@ -178,25 +184,25 @@ export default function WalletPage() {
         <div className="icz-card border-[#00E676]/45 p-5">
           <div className="text-xs font-semibold text-slate-300">Available Demo Balance</div>
           <div className="mt-1.5 text-2xl font-black text-[#00E676] tabular-nums">
-            {formatNGN(wallet?.availableBalanceKobo ?? 0)}
+            {formatAmount(wallet?.availableBalanceKobo ?? 0, activeCurrency)}
           </div>
         </div>
         <div className="icz-card p-5">
           <div className="text-xs font-semibold text-slate-300">Reserved (Open Bets &amp; Withdrawals)</div>
           <div className="mt-1.5 text-2xl font-black text-[#FFB020] tabular-nums">
-            {formatNGN(wallet?.reservedBalanceKobo ?? 0)}
+            {formatAmount(wallet?.reservedBalanceKobo ?? 0, activeCurrency)}
           </div>
         </div>
         <div className="icz-card p-5">
           <div className="text-xs font-semibold text-slate-300">Total Demo Deposited</div>
           <div className="mt-1.5 text-2xl font-black text-white tabular-nums">
-            {formatNGN(wallet?.totalDepositedKobo ?? 0)}
+            {formatAmount(wallet?.totalDepositedKobo ?? 0, activeCurrency)}
           </div>
         </div>
         <div className="icz-card p-5">
           <div className="text-xs font-semibold text-slate-300">Total Winnings Credited</div>
           <div className="mt-1.5 text-2xl font-black text-[#00E676] tabular-nums">
-            {formatNGN(wallet?.totalWinningsKobo ?? 0)}
+            {formatAmount(wallet?.totalWinningsKobo ?? 0, activeCurrency)}
           </div>
         </div>
       </div>
@@ -244,25 +250,27 @@ export default function WalletPage() {
             </p>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-200 mb-1.5">Amount (NGN ₦)</label>
+              <label className="block text-xs font-semibold text-slate-200 mb-1.5">
+                Amount ({activeCurrency} {activeCurrencyCfg.symbol})
+              </label>
               <input
                 type="number"
-                min={500}
-                step={500}
+                min={1}
+                step="any"
                 required
                 value={depositNaira}
                 onChange={(e) => setDepositNaira(e.target.value)}
                 className="icz-input font-extrabold tabular-nums"
               />
-              <div className="grid grid-cols-4 gap-1.5 mt-2.5">
-                {['1000', '5000', '10000', '25000'].map((v) => (
+              <div className="grid grid-cols-5 gap-1.5 mt-2.5">
+                {quickDepositAmounts.map((v) => (
                   <button
                     key={v}
                     type="button"
-                    onClick={() => setDepositNaira(v)}
+                    onClick={() => setDepositNaira(String(v))}
                     className="rounded-lg border border-[#2D3F61] bg-[#101C35] py-1.5 text-xs font-bold text-slate-200 hover:border-[#00E676] hover:text-[#00E676] transition"
                   >
-                    +₦{Number(v).toLocaleString()}
+                    +{activeCurrencyCfg.symbol}{v.toLocaleString()}
                   </button>
                 ))}
               </div>
@@ -316,12 +324,12 @@ export default function WalletPage() {
                     <div>
                       <div className="font-mono font-bold text-white">{d.reference}</div>
                       <div className="text-slate-300 mt-0.5">
-                        {d.providerCode} · {d.method} · {new Date(d.createdAt).toLocaleString('en-NG')}
+                        {d.providerCode} · {d.method} · {formatMatchTime(d.createdAt)}
                       </div>
                     </div>
                     <div className="text-right">
                       <div className="font-extrabold text-[#00E676] tabular-nums">
-                        +{formatNGN(d.amountKobo)}
+                        +{formatAmount(d.amountKobo, d.currency || activeCurrency)}
                       </div>
                       <span className="text-[11px] font-semibold text-slate-300">{d.status}</span>
                     </div>
@@ -340,12 +348,12 @@ export default function WalletPage() {
               <h2 className="text-base font-extrabold text-white">Request Demo Withdrawal</h2>
               <div>
                 <label className="block text-xs font-semibold text-slate-200 mb-1">
-                  Amount (NGN ₦, min ₦1,000)
+                  Amount ({activeCurrency} {activeCurrencyCfg.symbol})
                 </label>
                 <input
                   type="number"
-                  min={1000}
-                  step={500}
+                  min={1}
+                  step="any"
                   required
                   value={withdrawNaira}
                   onChange={(e) => setWithdrawNaira(e.target.value)}
@@ -404,11 +412,11 @@ export default function WalletPage() {
               <input
                 type="text"
                 required
-                pattern="\d{10}"
-                maxLength={10}
+                minLength={6}
+                maxLength={34}
                 value={accountNumber}
                 onChange={(e) => setAccountNumber(e.target.value)}
-                placeholder="10-digit NUBAN Account Number"
+                placeholder="Account Number / IBAN"
                 className="icz-input text-xs"
               />
               <input
@@ -474,7 +482,7 @@ export default function WalletPage() {
                       </div>
                       <div className="text-right">
                         <div className="font-bold text-[#FFB020] tabular-nums">
-                          {formatNGN(w.amountKobo)}
+                          {formatAmount(w.amountKobo, activeCurrency)}
                         </div>
                         <span className="text-[11px] font-semibold text-slate-300">{w.status}</span>
                       </div>
@@ -491,7 +499,9 @@ export default function WalletPage() {
         <div className="icz-light-card overflow-hidden">
           <div className="border-b border-[#D8E1EC] bg-white px-5 py-3.5 flex items-center justify-between">
             <h3 className="text-sm font-extrabold text-[#101C35]">Double-Entry Financial Statement</h3>
-            <span className="text-xs font-semibold text-[#1E2B43]">Currency: NGN (₦)</span>
+            <span className="text-xs font-semibold text-[#1E2B43]">
+              Currency: {activeCurrency} ({activeCurrencyCfg.symbol})
+            </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -522,7 +532,7 @@ export default function WalletPage() {
                   transactions.map((tx) => (
                     <tr key={tx.id} className="hover:bg-white transition">
                       <td className="px-4 py-3 text-[#1E2B43] whitespace-nowrap">
-                        {new Date(tx.createdAt).toLocaleString('en-NG')}
+                        {formatMatchTime(tx.createdAt)}
                       </td>
                       <td className="px-4 py-3 font-mono font-bold text-[#101C35]">{tx.reference}</td>
                       <td className="px-4 py-3 font-semibold text-[#1E2B43]">{tx.type}</td>
@@ -539,7 +549,7 @@ export default function WalletPage() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right font-extrabold tabular-nums text-[#101C35]">
-                        {formatNGN(tx.amountKobo)}
+                        {formatAmount(tx.amountKobo, activeCurrency)}
                       </td>
                     </tr>
                   ))

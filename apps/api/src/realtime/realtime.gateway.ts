@@ -8,9 +8,19 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { Server, Socket } from 'socket.io';
 import { JwtUserPayload } from '../common/guards/auth.guards';
+import { isOriginAllowed } from '../common/cors.util';
 
 @WebSocketGateway({
-  cors: { origin: '*' },
+  cors: {
+    origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+      if (isOriginAllowed(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error(`WebSocket origin not allowed by CORS: ${origin ?? 'unknown'}`));
+      }
+    },
+    credentials: true,
+  },
   transports: ['websocket', 'polling'],
 })
 export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect {

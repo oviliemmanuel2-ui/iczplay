@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { formatMoney } from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { WalletService } from '../wallet/wallet.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -50,18 +51,16 @@ export class PromotionsService {
       throw new BadRequestException('You have already claimed this promotion');
     }
 
-    if (promo.minDepositKobo > 0n) {
-      const wallet = await this.prisma.wallet.findUniqueOrThrow({ where: { userId } });
-      if (wallet.totalDepositedKobo < promo.minDepositKobo) {
-        throw new BadRequestException(
-          `Minimum total deposits of ₦${Number(promo.minDepositKobo) / 100} required for this bonus`,
-        );
-      }
+    const wallet = await this.prisma.wallet.findUniqueOrThrow({ where: { userId } });
+    if (promo.minDepositKobo > 0n && wallet.totalDepositedKobo < promo.minDepositKobo) {
+      throw new BadRequestException(
+        `Minimum total deposits of ${formatMoney(promo.minDepositKobo, wallet.currency)} required for this bonus`,
+      );
     }
 
     const claimRef = generateRef('PRM');
     const result = await this.prisma.$transaction(async (tx) => {
-      const { ledgerTx, wallet } = await this.walletService.creditPromoBonus(tx, {
+      const { ledgerTx, wallet: updatedWallet } = await this.walletService.creditPromoBonus(tx, {
         userId,
         amountKobo: promo.bonusAmountKobo,
         reference: claimRef,
@@ -78,7 +77,7 @@ export class PromotionsService {
         },
       });
 
-      return { claim, wallet };
+      return { claim, wallet: updatedWallet };
     });
 
     this.walletService.emitWalletUpdate(userId, result.wallet);
@@ -86,7 +85,7 @@ export class PromotionsService {
       userId,
       category: 'PROMO',
       title: `Bonus Credited: ${promo.title}`,
-      message: `₦${(Number(promo.bonusAmountKobo) / 100).toLocaleString('en-NG')} demo bonus has been credited to your wallet.`,
+      message: `${formatMoney(promo.bonusAmountKobo, result.wallet.currency)} demo bonus has been credited to your wallet.`,
     });
 
     return {

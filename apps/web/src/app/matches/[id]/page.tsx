@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { ArrowLeft, Radio, Clock, Lock } from 'lucide-react';
 import { fetchEventDetail, SportEvent } from '@/services/sports';
 import { useSocket } from '@/contexts/SocketContext';
+import { useLocale } from '@/contexts/LocaleContext';
 import { OddsButton } from '@/components/OddsButton';
 import { BetSlip } from '@/components/BetSlip';
 
@@ -13,6 +14,7 @@ export default function MatchDetailPage() {
   const params = useParams<{ id: string }>();
   const eventId = params?.id;
   const { socket, latestScores, marketStatuses } = useSocket();
+  const { formatMatchTime } = useLocale();
   const [event, setEvent] = useState<SportEvent | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +81,7 @@ export default function MatchDetailPage() {
                 ) : (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[#101C35] border border-[#2D3F61] px-3 py-1 text-slate-200">
                     <Clock className="h-3.5 w-3.5 text-[#00E676]" />
-                    {new Date(event.startTime).toLocaleString('en-NG')}
+                    {formatMatchTime(event.startTime)}
                   </span>
                 )}
               </div>

@@ -29,6 +29,7 @@ export interface DepositItem {
   providerCode: string;
   method: string;
   amountKobo: number;
+  currency?: string;
   status: string;
   isDemo: boolean;
   createdAt: string;
@@ -41,6 +42,7 @@ export interface WithdrawalItem {
   accountNumber: string;
   accountName: string;
   amountKobo: number;
+  currency?: string;
   status: string;
   rejectionReason?: string;
   createdAt: string;

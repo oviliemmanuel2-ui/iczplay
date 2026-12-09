@@ -39,7 +39,7 @@ export default function AdminAuditPage() {
             {logs.map((l) => (
               <tr key={l.id} className="hover:bg-[#273856]/40">
                 <td className="px-4 py-3 text-slate-300 whitespace-nowrap">
-                  {new Date(l.createdAt).toLocaleString('en-NG')}
+                  {new Date(l.createdAt).toLocaleString()}
                 </td>
                 <td className="px-4 py-3 text-white font-semibold">{l.actorEmail || l.actorType}</td>
                 <td className="px-4 py-3 font-extrabold text-[#00E676]">{l.action}</td>

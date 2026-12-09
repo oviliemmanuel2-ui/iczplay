@@ -1,4 +1,4 @@
-import { Controller, Get, Header } from '@nestjs/common';
+import { Controller, Get, Header, ServiceUnavailableException } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -9,14 +9,26 @@ export class HealthController {
 
   @Get('health')
   async health() {
-    await this.prisma.$queryRawUnsafe('SELECT 1');
-    const demoSetting = await this.prisma.systemSetting.findUnique({ where: { key: 'DEMO_MODE' } });
-    return {
-      status: 'ok',
-      service: 'iczplay-core-api',
-      demoMode: (demoSetting?.value ?? process.env.DEMO_MODE ?? 'true') === 'true',
-      timestamp: new Date().toISOString(),
-    };
+    try {
+      await this.prisma.$queryRawUnsafe('SELECT 1');
+      const demoSetting = await this.prisma.systemSetting.findUnique({ where: { key: 'DEMO_MODE' } });
+      return {
+        status: 'ok',
+        service: 'iczplay-core-api',
+        database: 'connected',
+        demoMode: (demoSetting?.value ?? process.env.DEMO_MODE ?? 'true') === 'true',
+        timestamp: new Date().toISOString(),
+      };
+    } catch (err) {
+      throw new ServiceUnavailableException({
+        status: 'degraded',
+        service: 'iczplay-core-api',
+        database: 'disconnected',
+        message: err instanceof Error ? err.message : 'Database connection unavailable',
+        demoMode: (process.env.DEMO_MODE ?? 'true') === 'true',
+        timestamp: new Date().toISOString(),
+      });
+    }
   }
 
   @Get('metrics')

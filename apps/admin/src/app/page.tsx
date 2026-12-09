@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
-import { formatNGN } from '@iczplay/shared';
+import { formatMoney } from '@iczplay/shared';
 import { adminFetch } from '@/services/adminApi';
 
 interface OverviewData {
@@ -50,12 +50,12 @@ export default function AdminOverviewPage() {
   const cards = [
     { label: 'Registered Customers', value: String(data.registeredCustomers) },
     { label: 'Active Customers', value: String(data.activeCustomers) },
-    { label: 'Total Betting Stakes', value: formatNGN(data.totalStakesKobo) },
-    { label: 'Total Payouts', value: formatNGN(data.totalPayoutsKobo) },
-    { label: 'Demo Deposits', value: formatNGN(data.totalDepositsKobo) },
-    { label: 'Demo Withdrawals', value: formatNGN(data.totalWithdrawalsKobo) },
-    { label: 'Gross Gaming Revenue (GGR)', value: formatNGN(data.grossGamingRevenueKobo), highlight: true },
-    { label: 'Net Gaming Revenue (NGR)', value: formatNGN(data.netGamingRevenueKobo), highlight: true },
+    { label: 'Total Betting Stakes', value: formatMoney(data.totalStakesKobo, 'USD') },
+    { label: 'Total Payouts', value: formatMoney(data.totalPayoutsKobo, 'USD') },
+    { label: 'Demo Deposits', value: formatMoney(data.totalDepositsKobo, 'USD') },
+    { label: 'Demo Withdrawals', value: formatMoney(data.totalWithdrawalsKobo, 'USD') },
+    { label: 'Gross Gaming Revenue (GGR)', value: formatMoney(data.grossGamingRevenueKobo, 'USD'), highlight: true },
+    { label: 'Net Gaming Revenue (NGR)', value: formatMoney(data.netGamingRevenueKobo, 'USD'), highlight: true },
   ];
 
   return (

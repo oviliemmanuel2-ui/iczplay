@@ -8,12 +8,14 @@ import {
 import {
   calculateCombinedOddsScaled,
   calculatePotentialPayoutKobo,
+  formatMoney,
 } from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { WalletService } from '../wallet/wallet.service';
 import { ResponsibleGamblingService } from '../responsible-gambling/rg.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { RiskService } from '../risk/risk.service';
+import { InternationalService } from '../international/international.service';
 import { generateRef } from '../common/crypto.util';
 
 @Injectable()
@@ -24,6 +26,7 @@ export class BettingService {
     private readonly rg: ResponsibleGamblingService,
     private readonly notifications: NotificationsService,
     private readonly risk: RiskService,
+    private readonly international: InternationalService,
   ) {}
 
   private serializeBet(bet: {
@@ -100,30 +103,48 @@ export class BettingService {
       throw new BadRequestException('At least one selection is required');
     }
 
-    // 2. Customer eligibility & 18+ verification
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    // 2. Customer eligibility, jurisdiction & age verification
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { profile: true, wallet: true },
+    });
     if (!user) throw new NotFoundException('User not found');
+
+    const jurisdiction = await this.international.assertJurisdictionAllowed(
+      user.profile?.country || 'GB',
+    );
+    const minAge = jurisdiction.minAge || 18;
     const ageMs = Date.now() - user.dateOfBirth.getTime();
-    if (ageMs < 18 * 365.25 * 24 * 3600 * 1000) {
-      throw new ForbiddenException('Customer does not meet 18+ age requirement');
+    if (ageMs < minAge * 365.25 * 24 * 3600 * 1000) {
+      throw new ForbiddenException(`Customer does not meet ${minAge}+ age requirement`);
     }
 
+    const currency = user.wallet?.currency || user.profile?.currency || 'USD';
     const stakeKobo = BigInt(Math.round(dto.stakeKobo));
 
-    // 3. System limits
-    const settings = await this.prisma.systemSetting.findMany({
-      where: { key: { in: ['MIN_STAKE_KOBO', 'MAX_STAKE_KOBO', 'MAX_PAYOUT_KOBO'] } },
-    });
+    // 3. Currency / System limits
+    const [settings, curLimits] = await Promise.all([
+      this.prisma.systemSetting.findMany({
+        where: { key: { in: ['MIN_STAKE_KOBO', 'MAX_STAKE_KOBO', 'MAX_PAYOUT_KOBO'] } },
+      }),
+      this.international.getCurrencyLimits(currency),
+    ]);
     const setMap = new Map(settings.map((s) => [s.key, s.value]));
-    const minStake = BigInt(setMap.get('MIN_STAKE_KOBO') ?? '10000');
-    const maxStake = BigInt(setMap.get('MAX_STAKE_KOBO') ?? '500000000');
-    const maxPayout = BigInt(setMap.get('MAX_PAYOUT_KOBO') ?? '5000000000');
+    const minStake = setMap.has('MIN_STAKE_KOBO')
+      ? BigInt(setMap.get('MIN_STAKE_KOBO')!)
+      : curLimits.minStakeMinor;
+    const maxStake = setMap.has('MAX_STAKE_KOBO')
+      ? BigInt(setMap.get('MAX_STAKE_KOBO')!)
+      : curLimits.maxStakeMinor;
+    const maxPayout = setMap.has('MAX_PAYOUT_KOBO')
+      ? BigInt(setMap.get('MAX_PAYOUT_KOBO')!)
+      : curLimits.maxPayoutMinor;
 
     if (stakeKobo < minStake) {
-      throw new BadRequestException(`Minimum stake is ₦${Number(minStake) / 100}`);
+      throw new BadRequestException(`Minimum stake is ${formatMoney(minStake, currency)}`);
     }
     if (stakeKobo > maxStake) {
-      throw new BadRequestException(`Maximum stake is ₦${Number(maxStake) / 100}`);
+      throw new BadRequestException(`Maximum stake is ${formatMoney(maxStake, currency)}`);
     }
 
     // 4. Responsible gambling limits & self-exclusion check
@@ -215,7 +236,7 @@ export class BettingService {
 
     if (potentialPayoutKobo > maxPayout) {
       throw new BadRequestException(
-        `Potential payout ₦${Number(potentialPayoutKobo) / 100} exceeds maximum authorized payout of ₦${Number(maxPayout) / 100}`,
+        `Potential payout ${formatMoney(potentialPayoutKobo, currency)} exceeds maximum authorized payout of ${formatMoney(maxPayout, currency)}`,
       );
     }
 
@@ -272,7 +293,7 @@ export class BettingService {
       userId,
       category: 'BET',
       title: 'Bet Accepted',
-      message: `Your ${betType.toLowerCase()} bet ${bet.reference} (₦${(Number(stakeKobo) / 100).toLocaleString('en-NG')}) is active.`,
+      message: `Your ${betType.toLowerCase()} bet ${bet.reference} (${formatMoney(stakeKobo, currency)}) is active.`,
     });
 
     return {

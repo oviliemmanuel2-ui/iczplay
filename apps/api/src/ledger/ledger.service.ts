@@ -16,7 +16,12 @@ export class LedgerService {
     return accountType === 'ASSET' || accountType === 'EXPENSE';
   }
 
-  async ensureUserLedgerAccounts(tx: Prisma.TransactionClient, userId: string, email: string) {
+  async ensureUserLedgerAccounts(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    email: string,
+    currency = 'USD',
+  ) {
     await tx.ledgerAccount.upsert({
       where: { code: `USER_AVAILABLE:${userId}` },
       update: {},
@@ -25,6 +30,7 @@ export class LedgerService {
         name: `User Available Wallet (${email})`,
         accountType: 'LIABILITY',
         userId,
+        currency,
       },
     });
     await tx.ledgerAccount.upsert({
@@ -35,6 +41,7 @@ export class LedgerService {
         name: `User Reserved Wallet (${email})`,
         accountType: 'LIABILITY',
         userId,
+        currency,
       },
     });
   }

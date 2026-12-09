@@ -14,10 +14,17 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    if (process.env.NODE_ENV !== 'test' && process.env.LIVE_SIMULATION_ENABLED !== 'false') {
+    const isProd =
+      process.env.NODE_ENV === 'production' ||
+      process.env.APP_ENV === 'PRODUCTION' ||
+      process.env.VERCEL === '1';
+    if (process.env.NODE_ENV === 'test' || isProd) return;
+
+    if (process.env.LIVE_SIMULATION_ENABLED === 'true') {
       this.liveTimer = setInterval(() => {
         void this.tickLiveEvents();
       }, 15000);
+      this.liveTimer.unref();
     }
   }
 
@@ -99,9 +106,27 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async countActiveSports() {
+    return this.prisma.sport.count({ where: { isActive: true } });
+  }
+
+  async countEventsByStatus(status: string) {
+    const isProd =
+      process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'PRODUCTION';
+    return this.prisma.event.count({
+      where: {
+        status,
+        ...(isProd ? { isSimulated: false } : {}),
+      },
+    });
+  }
+
   async listSports() {
     const cached = this.cache.get('sports:all');
     if (cached) return cached;
+
+    const isProd =
+      process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'PRODUCTION';
 
     const sports = await this.prisma.sport.findMany({
       where: { isActive: true },
@@ -109,7 +134,12 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
       include: {
         _count: {
           select: {
-            events: { where: { status: { in: ['LIVE', 'UPCOMING'] } } },
+            events: {
+              where: {
+                status: { in: ['LIVE', 'UPCOMING'] },
+                ...(isProd ? { isSimulated: false } : {}),
+              },
+            },
           },
         },
       },
@@ -118,17 +148,27 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
     return sports;
   }
 
-  async listCompetitions(sportSlug?: string) {
+  async listCompetitions(sportSlug?: string, region?: string, country?: string) {
+    const isProd =
+      process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'PRODUCTION';
+
     return this.prisma.competition.findMany({
       where: {
         isActive: true,
         ...(sportSlug ? { sport: { slug: sportSlug } } : {}),
+        ...(region ? { region } : {}),
+        ...(country ? { country } : {}),
       },
       include: {
         sport: true,
         _count: {
           select: {
-            events: { where: { status: { in: ['LIVE', 'UPCOMING'] } } },
+            events: {
+              where: {
+                status: { in: ['LIVE', 'UPCOMING'] },
+                ...(isProd ? { isSimulated: false } : {}),
+              },
+            },
           },
         },
       },
@@ -139,8 +179,12 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
   async listEvents(query: {
     sport?: string;
     competition?: string;
+    country?: string;
+    region?: string;
     status?: string;
     timeframe?: string;
+    date?: string;
+    tzOffset?: number;
     featured?: string;
     search?: string;
   }) {
@@ -148,21 +192,46 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
     const cached = this.cache.get(cacheKey);
     if (cached) return cached;
 
+    const isProd =
+      process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'PRODUCTION';
     const now = new Date();
-    const startOfToday = new Date(now);
-    startOfToday.setHours(0, 0, 0, 0);
-    const endOfToday = new Date(now);
-    endOfToday.setHours(23, 59, 59, 999);
-    const endOfTomorrow = new Date(endOfToday.getTime() + 86400 * 1000);
+    const offsetMs = Number.isFinite(query.tzOffset) ? (query.tzOffset as number) * 60_000 : 0;
+    const localNow = new Date(now.getTime() - offsetMs);
+    const startOfToday = new Date(
+      Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate(), 0, 0, 0, 0) +
+        offsetMs,
+    );
+    const endOfToday = new Date(startOfToday.getTime() + 86400_000 - 1);
+    const endOfTomorrow = new Date(endOfToday.getTime() + 86400_000);
 
     const where: Record<string, unknown> = {};
+    if (isProd) where.isSimulated = false;
     if (query.sport) where.sport = { slug: query.sport };
-    if (query.competition) where.competition = { slug: query.competition };
+
+    const compFilter: Record<string, unknown> = {};
+    if (query.competition) compFilter.slug = query.competition;
+    if (query.country) compFilter.country = query.country;
+    if (query.region) compFilter.region = query.region;
+    if (Object.keys(compFilter).length > 0) where.competition = compFilter;
+
     if (query.featured === 'true') where.isFeatured = true;
+
+    if (query.date && /^\d{4}-\d{2}-\d{2}$/.test(query.date)) {
+      const [y, m, d] = query.date.split('-').map(Number);
+      const dayStart = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0) + offsetMs);
+      const dayEnd = new Date(dayStart.getTime() + 86400_000 - 1);
+      where.startTime = { gte: dayStart, lte: dayEnd };
+      if (!query.status) {
+        where.status = { in: ['LIVE', 'UPCOMING', 'FINISHED', 'POSTPONED', 'CANCELLED'] };
+      }
+    }
+
     if (query.status) {
       where.status = query.status;
     } else if (query.timeframe === 'live') {
       where.status = 'LIVE';
+    } else if (query.timeframe === 'completed') {
+      where.status = 'FINISHED';
     } else if (query.timeframe === 'today') {
       where.status = { in: ['LIVE', 'UPCOMING'] };
       where.startTime = { gte: startOfToday, lte: endOfToday };
@@ -172,8 +241,8 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
     } else if (query.timeframe === 'upcoming') {
       where.status = 'UPCOMING';
       where.startTime = { gt: now };
-    } else {
-      where.status = { in: ['LIVE', 'UPCOMING', 'FINISHED'] };
+    } else if (!query.date) {
+      where.status = { in: ['LIVE', 'UPCOMING', 'FINISHED', 'POSTPONED'] };
     }
 
     if (query.search) {
@@ -199,12 +268,19 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
         },
         _count: { select: { markets: true } },
       },
-      orderBy: [{ status: 'asc' }, { startTime: 'asc' }],
+      orderBy: [{ startTime: 'asc' }],
       take: 100,
     });
 
-    this.cache.set(cacheKey, events, 5000);
-    return events;
+    // Place LIVE events first cleanly without changing underlying SQL order for same status
+    const ordered = [
+      ...events.filter((e) => e.status === 'LIVE'),
+      ...events.filter((e) => e.status === 'UPCOMING'),
+      ...events.filter((e) => e.status !== 'LIVE' && e.status !== 'UPCOMING'),
+    ];
+
+    this.cache.set(cacheKey, ordered, 5000);
+    return ordered;
   }
 
   async getEventById(id: string) {

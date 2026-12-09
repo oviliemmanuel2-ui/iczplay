@@ -12,8 +12,9 @@ import {
   CheckCircle2,
   Trash2,
 } from 'lucide-react';
-import { formatNGN, koboToNaira, nairaToKobo } from '@iczplay/shared';
+import { majorToMinorUnits, minorToMajorUnits } from '@iczplay/shared';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLocale } from '@/contexts/LocaleContext';
 import { useToast } from '@/contexts/ToastContext';
 import { ApiError, apiFetch } from '@/services/api';
 import {
@@ -38,6 +39,8 @@ type AccountTab = 'overview' | 'kyc' | 'security' | 'rg' | 'statement';
 
 export default function AccountPage() {
   const { user, loading: authLoading, refreshUser } = useAuth();
+  const { currency, currencyConfig, formatAmount, formatMatchTime } = useLocale();
+  const activeCurrency = user?.wallet?.currency || currency;
   const { pushToast } = useToast();
   const [tab, setTab] = useState<AccountTab>('overview');
 
@@ -84,16 +87,24 @@ export default function AccountPage() {
 
     if (user.rgLimit) {
       setDailyDepNaira(
-        user.rgLimit.dailyDepositLimitKobo ? String(koboToNaira(user.rgLimit.dailyDepositLimitKobo)) : '',
+        user.rgLimit.dailyDepositLimitKobo
+          ? String(minorToMajorUnits(user.rgLimit.dailyDepositLimitKobo, activeCurrency))
+          : '',
       );
       setWeeklyDepNaira(
-        user.rgLimit.weeklyDepositLimitKobo ? String(koboToNaira(user.rgLimit.weeklyDepositLimitKobo)) : '',
+        user.rgLimit.weeklyDepositLimitKobo
+          ? String(minorToMajorUnits(user.rgLimit.weeklyDepositLimitKobo, activeCurrency))
+          : '',
       );
       setDailyStakeNaira(
-        user.rgLimit.dailyStakeLimitKobo ? String(koboToNaira(user.rgLimit.dailyStakeLimitKobo)) : '',
+        user.rgLimit.dailyStakeLimitKobo
+          ? String(minorToMajorUnits(user.rgLimit.dailyStakeLimitKobo, activeCurrency))
+          : '',
       );
       setDailyLossNaira(
-        user.rgLimit.dailyLossLimitKobo ? String(koboToNaira(user.rgLimit.dailyLossLimitKobo)) : '',
+        user.rgLimit.dailyLossLimitKobo
+          ? String(minorToMajorUnits(user.rgLimit.dailyLossLimitKobo, activeCurrency))
+          : '',
       );
     }
 
@@ -221,10 +232,10 @@ export default function AccountPage() {
     e.preventDefault();
     try {
       await updateRgLimits({
-        dailyDepositLimitKobo: dailyDepNaira ? nairaToKobo(dailyDepNaira) : null,
-        weeklyDepositLimitKobo: weeklyDepNaira ? nairaToKobo(weeklyDepNaira) : null,
-        dailyStakeLimitKobo: dailyStakeNaira ? nairaToKobo(dailyStakeNaira) : null,
-        dailyLossLimitKobo: dailyLossNaira ? nairaToKobo(dailyLossNaira) : null,
+        dailyDepositLimitKobo: dailyDepNaira ? majorToMinorUnits(dailyDepNaira, activeCurrency) : null,
+        weeklyDepositLimitKobo: weeklyDepNaira ? majorToMinorUnits(weeklyDepNaira, activeCurrency) : null,
+        dailyStakeLimitKobo: dailyStakeNaira ? majorToMinorUnits(dailyStakeNaira, activeCurrency) : null,
+        dailyLossLimitKobo: dailyLossNaira ? majorToMinorUnits(dailyLossNaira, activeCurrency) : null,
       });
       await refreshUser();
       pushToast('Limits Updated', 'Responsible gambling limits enforced by backend.', 'success');
@@ -314,7 +325,7 @@ export default function AccountPage() {
               <div className="icz-card p-4">
                 <div className="text-xs font-semibold text-slate-300">Total Staked</div>
                 <div className="text-2xl font-black text-white mt-1 tabular-nums">
-                  {formatNGN(dashboard.bettingSummary.totalStakedKobo)}
+                  {formatAmount(dashboard.bettingSummary.totalStakedKobo, activeCurrency)}
                 </div>
               </div>
             </div>
@@ -335,14 +346,14 @@ export default function AccountPage() {
                   type="text"
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  placeholder="City (e.g. Lagos)"
+                  placeholder="City (e.g. London)"
                   className="icz-input text-xs"
                 />
                 <input
                   type="text"
                   value={stateNg}
                   onChange={(e) => setStateNg(e.target.value)}
-                  placeholder="State"
+                  placeholder="State / Province"
                   className="icz-input text-xs"
                 />
               </div>
@@ -614,7 +625,7 @@ export default function AccountPage() {
                   className="flex justify-between rounded-xl border border-[#2D3F61] bg-[#101C35] p-3"
                 >
                   <span className="font-bold text-white">{ev.eventType}</span>
-                  <span className="text-slate-400">{new Date(ev.createdAt).toLocaleString('en-NG')}</span>
+                  <span className="text-slate-400">{formatMatchTime(ev.createdAt)}</span>
                 </div>
               ))}
             </div>
@@ -625,13 +636,17 @@ export default function AccountPage() {
       {tab === 'rg' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <form onSubmit={handleSaveRgLimits} className="icz-card p-5 space-y-3.5">
-            <h2 className="text-base font-extrabold text-white">Deposit, Stake &amp; Loss Limits (₦)</h2>
+            <h2 className="text-base font-extrabold text-white">
+              Deposit, Stake &amp; Loss Limits ({activeCurrency} {currencyConfig.symbol})
+            </h2>
             <p className="text-xs text-slate-300">
               Enforced across all betting and deposit operations on the backend. Leave blank for no limit.
             </p>
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="text-slate-200 font-semibold">Daily Deposit Limit (₦)</label>
+                <label className="text-slate-200 font-semibold">
+                  Daily Deposit Limit ({currencyConfig.symbol})
+                </label>
                 <input
                   type="number"
                   value={dailyDepNaira}
@@ -640,7 +655,9 @@ export default function AccountPage() {
                 />
               </div>
               <div>
-                <label className="text-slate-200 font-semibold">Weekly Deposit Limit (₦)</label>
+                <label className="text-slate-200 font-semibold">
+                  Weekly Deposit Limit ({currencyConfig.symbol})
+                </label>
                 <input
                   type="number"
                   value={weeklyDepNaira}
@@ -649,7 +666,9 @@ export default function AccountPage() {
                 />
               </div>
               <div>
-                <label className="text-slate-200 font-semibold">Daily Stake Limit (₦)</label>
+                <label className="text-slate-200 font-semibold">
+                  Daily Stake Limit ({currencyConfig.symbol})
+                </label>
                 <input
                   type="number"
                   value={dailyStakeNaira}
@@ -658,7 +677,9 @@ export default function AccountPage() {
                 />
               </div>
               <div>
-                <label className="text-slate-200 font-semibold">Daily Loss Limit (₦)</label>
+                <label className="text-slate-200 font-semibold">
+                  Daily Loss Limit ({currencyConfig.symbol})
+                </label>
                 <input
                   type="number"
                   value={dailyLossNaira}
@@ -719,7 +740,7 @@ export default function AccountPage() {
           <div className="flex flex-wrap justify-between items-center gap-2 border-b border-[#D8E1EC] pb-3">
             <h2 className="text-base font-black text-[#101C35]">Account Activity Statement</h2>
             <span className="font-semibold text-[#1E2B43]">
-              Generated: {new Date(statement.generatedAt).toLocaleString('en-NG')}
+              Generated: {formatMatchTime(statement.generatedAt)}
             </span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

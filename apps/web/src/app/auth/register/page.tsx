@@ -1,18 +1,28 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Loader2 } from 'lucide-react';
+import { Loader2, ShieldAlert } from 'lucide-react';
 import { registerCustomer } from '@/services/auth';
 import { ApiError } from '@/services/api';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLocale } from '@/contexts/LocaleContext';
 import { useToast } from '@/contexts/ToastContext';
 import { IczPlayLogo } from '@/components/IczPlayLogo';
 
 export default function RegisterPage() {
   const router = useRouter();
   const { refreshUser } = useAuth();
+  const {
+    countries,
+    currencies,
+    selectedCountry,
+    currency: localeCurrency,
+    timezone,
+    language,
+    setCountry,
+  } = useLocale();
   const { pushToast } = useToast();
 
   const [fullName, setFullName] = useState('');
@@ -21,12 +31,36 @@ export default function RegisterPage() {
   const [dateOfBirth, setDateOfBirth] = useState('');
   const [password, setPassword] = useState('');
   const [referralCode, setReferralCode] = useState('');
+  const [country, setRegCountry] = useState(selectedCountry || 'GB');
+  const [currency, setRegCurrency] = useState(localeCurrency || 'USD');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (selectedCountry) setRegCountry(selectedCountry);
+    if (localeCurrency) setRegCurrency(localeCurrency);
+  }, [selectedCountry, localeCurrency]);
+
+  const currentCountryObj = countries.find((c) => c.isoCode === country);
+  const isRestricted = currentCountryObj ? !currentCountryObj.allowed : false;
+  const minAge = currentCountryObj?.minAge ?? 18;
+
+  const handleCountryChange = (iso: string) => {
+    setRegCountry(iso);
+    setCountry(iso);
+    const found = countries.find((c) => c.isoCode === iso);
+    if (found?.defaultCurrency) {
+      setRegCurrency(found.defaultCurrency);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (isRestricted) {
+      setError(`Registration is restricted in ${currentCountryObj?.name || country}.`);
+      return;
+    }
     setLoading(true);
     try {
       const res = await registerCustomer({
@@ -36,6 +70,10 @@ export default function RegisterPage() {
         dateOfBirth,
         password,
         referralCode: referralCode.trim() || undefined,
+        country,
+        currency,
+        timezone,
+        language,
       });
       await refreshUser();
       pushToast(
@@ -61,7 +99,7 @@ export default function RegisterPage() {
           <div>
             <h1 className="text-2xl font-black text-white">Create ICZPLAY Account</h1>
             <p className="mt-1 text-xs text-slate-300">
-              18+ only. Register to access your demo wallet and place virtual bets.
+              {minAge}+ legal age required. Register to access your multi-currency demo wallet.
             </p>
           </div>
         </div>
@@ -74,10 +112,51 @@ export default function RegisterPage() {
               required
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder="Chidi Nwosu"
+              placeholder="Alex Mercer"
               className="icz-input"
             />
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-200 mb-1">Country / Jurisdiction</label>
+              <select
+                value={country}
+                onChange={(e) => handleCountryChange(e.target.value)}
+                className="icz-input"
+              >
+                {countries.map((c) => (
+                  <option key={c.isoCode} value={c.isoCode}>
+                    {c.name} ({c.bettingStatus})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-200 mb-1">Wallet Currency</label>
+              <select
+                value={currency}
+                onChange={(e) => setRegCurrency(e.target.value)}
+                className="icz-input"
+              >
+                {currencies.map((cur) => (
+                  <option key={cur.code} value={cur.code}>
+                    {cur.code} ({cur.symbol})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {isRestricted && (
+            <div className="rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-xs text-red-200 flex items-start gap-2">
+              <ShieldAlert className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+              <span>
+                Betting is currently restricted in {currentCountryObj?.name}.{' '}
+                {currentCountryObj?.regulatoryNote}
+              </span>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold text-slate-200 mb-1">Email Address</label>
@@ -86,7 +165,7 @@ export default function RegisterPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="chidi@example.com"
+              placeholder="alex@example.com"
               className="icz-input"
             />
           </div>
@@ -99,12 +178,14 @@ export default function RegisterPage() {
                 required
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="+2348012345678"
+                placeholder="+447700900123"
                 className="icz-input"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-200 mb-1">Date of Birth (18+)</label>
+              <label className="block text-xs font-semibold text-slate-200 mb-1">
+                Date of Birth ({minAge}+)
+              </label>
               <input
                 type="date"
                 required
@@ -138,7 +219,7 @@ export default function RegisterPage() {
               type="text"
               value={referralCode}
               onChange={(e) => setReferralCode(e.target.value)}
-              placeholder="ICZ-TUNDE01"
+              placeholder="ICZ-GLOBAL01"
               className="icz-input"
             />
           </div>
@@ -149,7 +230,11 @@ export default function RegisterPage() {
             </div>
           )}
 
-          <button type="submit" disabled={loading} className="icz-btn-primary w-full py-3 text-sm">
+          <button
+            type="submit"
+            disabled={loading || isRestricted}
+            className="icz-btn-primary w-full py-3 text-sm"
+          >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
             Create Demo Account
           </button>

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { formatNGN, nairaToKobo } from '@iczplay/shared';
+import { formatMoney, majorToMinorUnits } from '@iczplay/shared';
 import { adminFetch, AdminApiError } from '@/services/adminApi';
 
 interface AdminPromo {
@@ -43,7 +43,7 @@ export default function AdminPromotionsPage() {
           title,
           description,
           type,
-          bonusAmountKobo: nairaToKobo(bonusNaira),
+          bonusAmountKobo: majorToMinorUnits(bonusNaira, 'USD'),
           endsAt: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
           terms,
         }),
@@ -115,7 +115,7 @@ export default function AdminPromotionsPage() {
           required
           value={bonusNaira}
           onChange={(e) => setBonusNaira(e.target.value)}
-          placeholder="Bonus (₦)"
+          placeholder="Bonus (USD minor units *100)"
           className="icz-input"
         />
         <button className="icz-btn-primary text-xs py-2.5">+ Create Promo</button>
@@ -129,7 +129,7 @@ export default function AdminPromotionsPage() {
               <div className="text-sm font-extrabold text-white mt-0.5">{p.title}</div>
               <div className="text-slate-300 mt-1">{p.description}</div>
               <div className="text-[#00E676] font-extrabold mt-2">
-                {formatNGN(p.bonusAmountKobo)} · {p._count?.claims ?? 0} claims
+                {formatMoney(p.bonusAmountKobo, 'USD')} · {p._count?.claims ?? 0} claims
               </div>
             </div>
             <button

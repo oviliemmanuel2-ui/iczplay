@@ -13,9 +13,10 @@ import {
   Wifi,
   WifiOff,
   CheckCheck,
+  Globe2,
 } from 'lucide-react';
-import { formatNGN } from '@iczplay/shared';
 import { useAuth } from '@/contexts/AuthContext';
+import { useLocale } from '@/contexts/LocaleContext';
 import { useSocket } from '@/contexts/SocketContext';
 import { fetchNotifications, markAllNotificationsRead, markNotificationRead } from '@/services/account';
 import { IczPlayLogo } from './IczPlayLogo';
@@ -36,9 +37,21 @@ const NAV_LINKS = [
 export function Header() {
   const pathname = usePathname();
   const { user, logout } = useAuth();
+  const {
+    countries,
+    currencies,
+    selectedCountry,
+    currency,
+    timezone,
+    setCountry,
+    setCurrency,
+    setTimezone,
+    formatAmount,
+  } = useLocale();
   const { connected } = useSocket();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [localeOpen, setLocaleOpen] = useState(false);
   const [notifications, setNotifications] = useState<
     Array<{ id: string; title: string; message: string; isRead: boolean; createdAt: string }>
   >([]);
@@ -122,6 +135,85 @@ export function Header() {
             <span>{connected ? 'LIVE FEED' : 'SYNCING'}</span>
           </span>
 
+          <div className="relative">
+            <button
+              onClick={() => setLocaleOpen((v) => !v)}
+              className="flex items-center gap-1.5 rounded-xl border border-[#2D3F61] bg-[#1E2B43] px-2.5 py-2 text-xs font-semibold text-slate-200 hover:border-[#00E676]/60 transition"
+              title="Market, Currency & Timezone"
+              aria-label="Market, Currency & Timezone"
+            >
+              <Globe2 className="h-3.5 w-3.5 text-[#00E676]" />
+              <span className="hidden sm:inline">{selectedCountry} · {currency}</span>
+            </button>
+
+            {localeOpen && (
+              <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-[#2D3F61] bg-[#1E2B43] p-4 shadow-2xl z-50 space-y-3 text-xs">
+                <div className="flex items-center justify-between border-b border-[#2D3F61] pb-2">
+                  <span className="font-bold uppercase tracking-wider text-white">Market &amp; Locale</span>
+                  <button onClick={() => setLocaleOpen(false)} className="text-slate-400 hover:text-white">
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">Country / Jurisdiction</label>
+                  <select
+                    value={selectedCountry}
+                    onChange={(e) => setCountry(e.target.value)}
+                    className="w-full rounded-xl border border-[#2D3F61] bg-[#101C35] px-2.5 py-2 text-xs text-white"
+                  >
+                    {countries.map((c) => (
+                      <option key={c.isoCode} value={c.isoCode}>
+                        {c.name} ({c.bettingStatus})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">Display Currency</label>
+                  <select
+                    value={currency}
+                    onChange={(e) => setCurrency(e.target.value)}
+                    className="w-full rounded-xl border border-[#2D3F61] bg-[#101C35] px-2.5 py-2 text-xs text-white"
+                  >
+                    {currencies.map((cur) => (
+                      <option key={cur.code} value={cur.code}>
+                        {cur.code} ({cur.symbol}) — {cur.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">Match Kickoff Timezone</label>
+                  <select
+                    value={timezone}
+                    onChange={(e) => setTimezone(e.target.value)}
+                    className="w-full rounded-xl border border-[#2D3F61] bg-[#101C35] px-2.5 py-2 text-xs text-white"
+                  >
+                    {Array.from(
+                      new Set([
+                        timezone,
+                        'UTC',
+                        'Europe/London',
+                        'Europe/Paris',
+                        'America/New_York',
+                        'America/Sao_Paulo',
+                        'Africa/Lagos',
+                        'Africa/Nairobi',
+                        'Asia/Dubai',
+                        'Asia/Tokyo',
+                        'Australia/Sydney',
+                      ]),
+                    ).map((tz) => (
+                      <option key={tz} value={tz}>
+                        {tz}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+          </div>
+
           {user ? (
             <>
               <Link
@@ -129,7 +221,7 @@ export function Header() {
                 className="flex items-center gap-2 rounded-xl border border-[#00E676]/40 bg-[#1E2B43] px-3.5 py-2 text-xs sm:text-sm font-bold text-[#00E676] hover:border-[#00E676] hover:bg-[#273856] transition tabular-nums shadow-sm"
               >
                 <Wallet className="h-4 w-4 text-[#00E676]" />
-                <span>{formatNGN(user.wallet?.availableBalanceKobo ?? 0)}</span>
+                <span>{formatAmount(user.wallet?.availableBalanceKobo ?? 0, user.wallet?.currency)}</span>
               </Link>
 
               <div className="relative">

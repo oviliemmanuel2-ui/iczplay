@@ -31,6 +31,9 @@ import {
   ReviewKycDto,
   SettleEventDto,
   TogglePromotionDto,
+  TriggerProviderSyncDto,
+  UpdateCountryDto,
+  UpdateCurrencyDto,
   UpdateCustomerStatusDto,
   UpdateEventDto,
   UpdateMarketStatusDto,
@@ -304,5 +307,58 @@ export class AdminController {
     @Req() req: { admin: JwtAdminPayload; ip?: string },
   ) {
     return this.adminService.updateSetting(body.key, body.value, req.admin, req.ip);
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SETTINGS_MANAGE)
+  @Get('countries')
+  listCountries() {
+    return this.adminService.listCountries();
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SETTINGS_MANAGE)
+  @Patch('countries/:isoCode')
+  updateCountry(
+    @Param('isoCode') isoCode: string,
+    @Body() body: UpdateCountryDto,
+    @Req() req: { admin: JwtAdminPayload; ip?: string },
+  ) {
+    return this.adminService.updateCountry(isoCode, body, req.admin, req.ip);
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.FINANCE_READ)
+  @Get('currencies')
+  listCurrencies() {
+    return this.adminService.listCurrencies();
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SETTINGS_MANAGE)
+  @Patch('currencies/:code')
+  updateCurrency(
+    @Param('code') code: string,
+    @Body() body: UpdateCurrencyDto,
+    @Req() req: { admin: JwtAdminPayload; ip?: string },
+  ) {
+    return this.adminService.updateCurrency(code, body, req.admin, req.ip);
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Get('providers')
+  getProvidersStatus() {
+    return this.adminService.getProvidersStatus();
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Get('providers/health')
+  checkProvidersHealth() {
+    return this.adminService.checkProvidersHealth();
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Post('providers/sync')
+  triggerProviderSync(
+    @Body() body: TriggerProviderSyncDto,
+    @Req() req: { admin: JwtAdminPayload; ip?: string },
+  ) {
+    return this.adminService.triggerProviderSync(body.sportSlug, req.admin, req.ip);
   }
 }

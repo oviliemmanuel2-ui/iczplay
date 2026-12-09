@@ -1,7 +1,12 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { calculateCombinedOddsScaled, calculatePotentialPayoutKobo } from '@iczplay/shared';
+import {
+  calculateCombinedOddsScaled,
+  calculatePotentialPayoutKobo,
+  majorToMinorUnits,
+} from '@iczplay/shared';
+import { useLocale } from './LocaleContext';
 import { useSocket } from './SocketContext';
 import { useAuth } from './AuthContext';
 import { syncBetSlipToServer } from '@/services/betting';
@@ -51,8 +56,9 @@ const BetSlipContext = createContext<BetSlipContextValue>({
 export function BetSlipProvider({ children }: { children: React.ReactNode }) {
   const { latestOdds } = useSocket();
   const { user } = useAuth();
+  const { currency } = useLocale();
   const [items, setItems] = useState<SlipSelection[]>([]);
-  const [stakeNaira, setStakeNaira] = useState<number>(1000);
+  const [stakeNaira, setStakeNaira] = useState<number>(10);
   const [isMobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
@@ -78,6 +84,14 @@ export function BetSlipProvider({ children }: { children: React.ReactNode }) {
     [items, latestOdds],
   );
 
+  const stakeKobo = useMemo(() => {
+    try {
+      return Math.max(0, majorToMinorUnits(stakeNaira, currency));
+    } catch {
+      return Math.max(0, Math.round(stakeNaira * 100));
+    }
+  }, [stakeNaira, currency]);
+
   useEffect(() => {
     try {
       localStorage.setItem(SLIP_STORAGE_KEY, JSON.stringify({ items: liveItems, stakeNaira }));
@@ -90,7 +104,7 @@ export function BetSlipProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     const timer = setTimeout(() => {
       void syncBetSlipToServer(
-        Math.max(0, Math.round(stakeNaira * 100)),
+        stakeKobo,
         liveItems.map((i) => ({
           eventId: i.eventId,
           marketId: i.marketId,
@@ -99,7 +113,7 @@ export function BetSlipProvider({ children }: { children: React.ReactNode }) {
       ).catch(() => {});
     }, 600);
     return () => clearTimeout(timer);
-  }, [user, liveItems, stakeNaira]);
+  }, [user, liveItems, stakeKobo]);
 
   const toggleSelection = useCallback((sel: SlipSelection) => {
     setItems((prev) => {
@@ -125,8 +139,6 @@ export function BetSlipProvider({ children }: { children: React.ReactNode }) {
     (selectionId: string) => liveItems.some((i) => i.selectionId === selectionId),
     [liveItems],
   );
-
-  const stakeKobo = Math.max(0, Math.round(stakeNaira * 100));
   const combinedOddsScaled = useMemo(
     () =>
       liveItems.length > 0

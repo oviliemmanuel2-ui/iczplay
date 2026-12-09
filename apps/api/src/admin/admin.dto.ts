@@ -233,3 +233,73 @@ export class UpdateSettingDto {
   @IsNotEmpty()
   value!: string;
 }
+
+export class UpdateCountryDto {
+  @IsString()
+  @IsIn(['DEMO_ONLY', 'LICENSED', 'RESTRICTED', 'PENDING_LICENSE'])
+  @IsOptional()
+  bettingStatus?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  realMoneyAllowed?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  isActive?: boolean;
+
+  @IsInt()
+  @Min(18)
+  @IsOptional()
+  minAge?: number;
+
+  @IsString()
+  @IsOptional()
+  defaultCurrency?: string;
+
+  @IsString()
+  @IsOptional()
+  regulatoryNote?: string;
+}
+
+export class UpdateCurrencyDto {
+  @IsBoolean()
+  @IsOptional()
+  isActive?: boolean;
+
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  rateToUsdScaled6?: number;
+
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  minStakeMinor?: number;
+
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  maxStakeMinor?: number;
+
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  maxPayoutMinor?: number;
+
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  minDepositMinor?: number;
+
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  maxWithdrawalMinor?: number;
+}
+
+export class TriggerProviderSyncDto {
+  @IsString()
+  @IsOptional()
+  sportSlug?: string;
+}
