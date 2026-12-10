@@ -955,4 +955,67 @@ export class AdminService {
     });
     return { syncedAt: new Date().toISOString(), results };
   }
+
+  async listMarketConfigs() {
+    return this.sportsService.listMarketConfigs();
+  }
+
+  async updateMarketConfig(
+    marketType: string,
+    dto: {
+      isEnabled?: boolean;
+      allowPreMatch?: boolean;
+      allowLive?: boolean;
+      allowBetBuilder?: boolean;
+      allowCashOut?: boolean;
+      category?: string;
+      label?: string;
+      displayOrder?: number;
+    },
+    admin: JwtAdminPayload,
+    ip?: string,
+  ) {
+    const normalizedType = marketType.trim().toUpperCase();
+    const fallback = (await this.sportsService.listMarketConfigs()).find(
+      (m) => m.marketType === normalizedType,
+    );
+    const updated = await this.prisma.marketTemplateConfig.upsert({
+      where: { marketType: normalizedType },
+      update: {
+        ...(dto.isEnabled !== undefined ? { isEnabled: dto.isEnabled } : {}),
+        ...(dto.allowPreMatch !== undefined ? { allowPreMatch: dto.allowPreMatch } : {}),
+        ...(dto.allowLive !== undefined ? { allowLive: dto.allowLive } : {}),
+        ...(dto.allowBetBuilder !== undefined ? { allowBetBuilder: dto.allowBetBuilder } : {}),
+        ...(dto.allowCashOut !== undefined ? { allowCashOut: dto.allowCashOut } : {}),
+        ...(dto.category !== undefined ? { category: dto.category } : {}),
+        ...(dto.label !== undefined ? { label: dto.label } : {}),
+        ...(dto.displayOrder !== undefined ? { displayOrder: dto.displayOrder } : {}),
+      },
+      create: {
+        marketType: normalizedType,
+        label: dto.label || fallback?.label || normalizedType,
+        category: dto.category || fallback?.category || 'SPECIALS',
+        sportSlugsJson: JSON.stringify(fallback?.sportSlugs || ['football']),
+        isEnabled: dto.isEnabled ?? true,
+        allowPreMatch: dto.allowPreMatch ?? true,
+        allowLive: dto.allowLive ?? true,
+        allowBetBuilder: dto.allowBetBuilder ?? false,
+        allowCashOut: dto.allowCashOut ?? true,
+        displayOrder: dto.displayOrder ?? fallback?.displayOrder ?? 100,
+      },
+    });
+    this.cache.invalidatePrefix('market-configs:');
+    this.cache.invalidatePrefix('events:');
+    await this.audit.log({
+      actorType: 'ADMIN',
+      actorId: admin.sub,
+      actorEmail: admin.email,
+      action: 'MARKET_CONFIG_UPDATED',
+      entityType: 'MarketTemplateConfig',
+      entityId: normalizedType,
+      details: dto,
+      ipAddress: ip,
+    });
+    return updated;
+  }
 }

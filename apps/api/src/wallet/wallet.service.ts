@@ -202,6 +202,40 @@ export class WalletService {
     return { ledgerTx, wallet: serializeWallet(wallet) };
   }
 
+  async settleBetCashOut(
+    tx: Prisma.TransactionClient,
+    params: { userId: string; stakeKobo: bigint; cashOutKobo: bigint; betReference: string },
+  ) {
+    const diff = params.cashOutKobo - params.stakeKobo;
+    const entries: Array<{ accountCode: string; direction: 'DEBIT' | 'CREDIT'; amountKobo: bigint }> = [
+      { accountCode: `USER_RESERVED:${params.userId}`, direction: 'DEBIT', amountKobo: params.stakeKobo },
+      { accountCode: `USER_AVAILABLE:${params.userId}`, direction: 'CREDIT', amountKobo: params.cashOutKobo },
+    ];
+    if (diff > 0n) {
+      entries.push({ accountCode: 'SYS_HOUSE_REVENUE', direction: 'DEBIT', amountKobo: diff });
+    } else if (diff < 0n) {
+      entries.push({ accountCode: 'SYS_HOUSE_REVENUE', direction: 'CREDIT', amountKobo: -diff });
+    }
+
+    const ledgerTx = await this.ledger.postTransaction(tx, {
+      reference: `LTX-CASHOUT-${params.betReference}`,
+      type: 'BET_CASHOUT',
+      description: `Cash-out settlement for bet ${params.betReference}`,
+      isDemo: true,
+      entries,
+    });
+
+    const wallet = await tx.wallet.update({
+      where: { userId: params.userId },
+      data: {
+        reservedBalanceKobo: { decrement: params.stakeKobo },
+        availableBalanceKobo: { increment: params.cashOutKobo },
+        totalWinningsKobo: { increment: params.cashOutKobo },
+      },
+    });
+    return { ledgerTx, wallet: serializeWallet(wallet) };
+  }
+
   async adjustSettledBet(
     tx: Prisma.TransactionClient,
     params: {

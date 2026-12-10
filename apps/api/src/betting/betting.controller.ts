@@ -44,9 +44,19 @@ class PlaceBetDto {
   stakeKobo!: number;
 
   @IsString()
-  @IsIn(['SINGLE', 'MULTIPLE', 'ACCUMULATOR'])
+  @IsIn(['SINGLE', 'MULTIPLE', 'ACCUMULATOR', 'SYSTEM', 'BET_BUILDER'])
   @IsOptional()
-  betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR';
+  betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR' | 'SYSTEM' | 'BET_BUILDER';
+
+  @IsString()
+  @IsIn(['DOUBLES', 'TREBLES', 'TRIXIE', 'PATENT', 'YANKEE'])
+  @IsOptional()
+  systemRule?: 'DOUBLES' | 'TREBLES' | 'TRIXIE' | 'PATENT' | 'YANKEE';
+
+  @IsNumber()
+  @Min(100)
+  @IsOptional()
+  stakePerComboKobo?: number;
 
   @IsBoolean()
   @IsOptional()
@@ -85,5 +95,15 @@ export class BettingController {
   @Get(':id')
   getBet(@Req() req: { user: JwtUserPayload }, @Param('id') id: string) {
     return this.bettingService.getUserBet(req.user.sub, id);
+  }
+
+  @Get(':id/cashout-quote')
+  getCashOutQuote(@Req() req: { user: JwtUserPayload }, @Param('id') id: string) {
+    return this.bettingService.getCashOutQuote(req.user.sub, id);
+  }
+
+  @Post(':id/cashout')
+  cashOutBet(@Req() req: { user: JwtUserPayload }, @Param('id') id: string) {
+    return this.bettingService.cashOutBet(req.user.sub, id);
   }
 }

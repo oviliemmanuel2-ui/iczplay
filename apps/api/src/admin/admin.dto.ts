@@ -303,3 +303,38 @@ export class TriggerProviderSyncDto {
   @IsOptional()
   sportSlug?: string;
 }
+
+export class UpdateMarketConfigDto {
+  @IsBoolean()
+  @IsOptional()
+  isEnabled?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  allowPreMatch?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  allowLive?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  allowBetBuilder?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  allowCashOut?: boolean;
+
+  @IsString()
+  @IsIn(['MAIN', 'HANDICAP', 'TOTALS', 'HALF_TIME', 'CORNERS', 'CARDS', 'PLAYERS', 'SPECIALS'])
+  @IsOptional()
+  category?: string;
+
+  @IsString()
+  @IsOptional()
+  label?: string;
+
+  @IsInt()
+  @IsOptional()
+  displayOrder?: number;
+}

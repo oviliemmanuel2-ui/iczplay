@@ -1,32 +1,81 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Receipt } from 'lucide-react';
-import { formatOdds } from '@iczplay/shared';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLocale } from '@/contexts/LocaleContext';
-import { fetchMyBets, PlacedBet } from '@/services/betting';
+import { useToast } from '@/contexts/ToastContext';
+import { WalletSummary } from '@/services/auth';
+import { executeCashOut, fetchCashOutQuote, fetchMyBets, PlacedBet } from '@/services/betting';
 
-const STATUS_TABS = ['ALL', 'PENDING', 'WON', 'LOST', 'VOID'];
+const STATUS_TABS = ['ALL', 'PENDING', 'WON', 'LOST', 'VOID', 'CASHED_OUT'];
 
 export default function MyBetsPage() {
-  const { user, loading: authLoading } = useAuth();
-  const { formatAmount, formatMatchTime } = useLocale();
+  const { user, loading: authLoading, updateWallet } = useAuth();
+  const { formatAmount, formatMatchTime, formatOddsDisplay } = useLocale();
+  const { pushToast } = useToast();
   const [bets, setBets] = useState<PlacedBet[]>([]);
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [cashOutQuotes, setCashOutQuotes] = useState<
+    Record<string, { eligible: boolean; cashOutOfferKobo: number }>
+  >({});
+  const [cashingOutId, setCashingOutId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
+  const loadBets = useCallback(async () => {
     if (!user) {
       setLoading(false);
       return;
     }
     setLoading(true);
-    void fetchMyBets(statusFilter === 'ALL' ? undefined : statusFilter)
-      .then(setBets)
-      .finally(() => setLoading(false));
+    try {
+      const list = await fetchMyBets(statusFilter === 'ALL' ? undefined : statusFilter);
+      setBets(list);
+      const pendingBets = list.filter((b) => b.status === 'PENDING');
+      const quotesEntries = await Promise.all(
+        pendingBets.map(async (b) => {
+          try {
+            const q = await fetchCashOutQuote(b.id);
+            return [b.id, { eligible: q.eligible, cashOutOfferKobo: q.cashOutOfferKobo }] as const;
+          } catch {
+            return [b.id, { eligible: false, cashOutOfferKobo: 0 }] as const;
+          }
+        }),
+      );
+      setCashOutQuotes(Object.fromEntries(quotesEntries));
+    } finally {
+      setLoading(false);
+    }
   }, [user, statusFilter]);
+
+  useEffect(() => {
+    void loadBets();
+  }, [loadBets]);
+
+  const handleCashOut = async (betId: string) => {
+    setCashingOutId(betId);
+    try {
+      const res = await executeCashOut(betId);
+      if (res.wallet) {
+        updateWallet(res.wallet as WalletSummary);
+      }
+      pushToast(
+        'Bet Cashed Out!',
+        `Returned ${formatAmount(res.cashOutOfferKobo, user?.wallet?.currency)} to your wallet.`,
+        'success',
+      );
+      await loadBets();
+    } catch (err) {
+      pushToast(
+        'Cash-Out Unavailable',
+        err instanceof Error ? err.message : 'Unable to execute cash-out.',
+        'error',
+      );
+    } finally {
+      setCashingOutId(null);
+    }
+  };
 
   if (!authLoading && !user) {
     return (
@@ -123,7 +172,7 @@ export default function MyBetsPage() {
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="font-extrabold text-[#FFB020] tabular-nums">
-                        @{formatOdds(sel.oddsScaled)}
+                        @{formatOddsDisplay(sel.oddsScaled)}
                       </span>
                       <span className="text-[11px] font-semibold text-slate-300">{sel.status}</span>
                     </div>
@@ -140,25 +189,41 @@ export default function MyBetsPage() {
                   <span className="text-slate-500 mx-2">·</span>
                   <span className="text-slate-300">Total Odds: </span>
                   <span className="font-extrabold text-[#FFB020] tabular-nums">
-                    {formatOdds(bet.combinedOddsScaled)}
+                    {formatOddsDisplay(bet.combinedOddsScaled)}
                   </span>
                 </div>
-                <div>
-                  {bet.status === 'WON' || bet.status === 'VOID' ? (
-                    <>
-                      <span className="text-slate-300">Settled Return: </span>
-                      <span className="font-black text-sm text-[#00E676] tabular-nums">
-                        {formatAmount(bet.payoutKobo, user?.wallet?.currency)}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="text-slate-300">Potential Return: </span>
-                      <span className="font-bold text-white tabular-nums">
-                        {formatAmount(bet.potentialPayoutKobo, user?.wallet?.currency)}
-                      </span>
-                    </>
+                <div className="flex items-center gap-3">
+                  {bet.status === 'PENDING' && cashOutQuotes[bet.id]?.eligible && (
+                    <button
+                      type="button"
+                      disabled={cashingOutId === bet.id}
+                      onClick={() => void handleCashOut(bet.id)}
+                      className="rounded-xl bg-[#FFB020] px-3.5 py-1.5 text-xs font-extrabold text-[#101C35] hover:brightness-105 disabled:opacity-60 transition"
+                    >
+                      {cashingOutId === bet.id
+                        ? 'Cashing Out...'
+                        : `Cash Out ${formatAmount(cashOutQuotes[bet.id].cashOutOfferKobo, user?.wallet?.currency)}`}
+                    </button>
                   )}
+                  <div>
+                    {bet.status === 'WON' || bet.status === 'VOID' || bet.status === 'CASHED_OUT' ? (
+                      <>
+                        <span className="text-slate-300">
+                          {bet.status === 'CASHED_OUT' ? 'Cashed Out: ' : 'Settled Return: '}
+                        </span>
+                        <span className="font-black text-sm text-[#00E676] tabular-nums">
+                          {formatAmount(bet.payoutKobo, user?.wallet?.currency)}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-slate-300">Potential Return: </span>
+                        <span className="font-bold text-white tabular-nums">
+                          {formatAmount(bet.potentialPayoutKobo, user?.wallet?.currency)}
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

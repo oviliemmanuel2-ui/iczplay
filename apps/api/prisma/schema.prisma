@@ -256,10 +256,28 @@ model Event {
   @@index([providerCode, status])
 }
 
+model MarketTemplateConfig {
+  id              String   @id @default(cuid())
+  marketType      String   @unique
+  label           String
+  category        String   @default("MAIN") // MAIN | HANDICAP | TOTALS | HALF_TIME | CORNERS | CARDS | PLAYERS | SPECIALS
+  sportSlugsJson  String   @db.Text
+  isEnabled       Boolean  @default(true)
+  allowPreMatch   Boolean  @default(true)
+  allowLive       Boolean  @default(true)
+  allowBetBuilder Boolean  @default(false)
+  allowCashOut    Boolean  @default(true)
+  displayOrder    Int      @default(0)
+  updatedAt       DateTime @updatedAt
+
+  @@index([category, isEnabled])
+}
+
 model Market {
   id         String   @id @default(cuid())
   eventId    String
   type       String   // 1X2 | OVER_UNDER | BTTS | DOUBLE_CHANCE | CORRECT_SCORE | HALF_TIME_RESULT | DRAW_NO_BET | ASIAN_HANDICAP | TOTAL_CORNERS | TOTAL_CARDS | MONEYLINE | POINT_SPREAD
+  category   String   @default("MAIN")
   name       String
   line       String?  // e.g. "2.5", "-1.5"
   status     String   @default("OPEN") // OPEN | SUSPENDED | CLOSED | SETTLED
@@ -272,6 +290,7 @@ model Market {
   slipItems     BetSlipItem[]
 
   @@index([eventId, status])
+  @@index([eventId, category, status])
 }
 
 model Selection {
@@ -334,25 +353,28 @@ model BetSlipItem {
   market    Market    @relation(fields: [marketId], references: [id], onDelete: Cascade)
   selection Selection @relation(fields: [selectionId], references: [id], onDelete: Cascade)
 
-  @@unique([betSlipId, eventId])
+  @@unique([betSlipId, marketId])
 }
 
 model Bet {
-  id                 String    @id @default(cuid())
-  reference          String    @unique
-  idempotencyKey     String    @unique
-  userId             String
-  betType            String    // SINGLE | MULTIPLE | ACCUMULATOR
-  status             String    @default("PENDING") // PENDING | PROCESSING | WON | LOST | VOID | CANCELLED | SETTLED | REQUIRES_REVIEW
-  stakeKobo          BigInt
-  combinedOddsScaled Int
+  id                  String    @id @default(cuid())
+  reference           String    @unique
+  idempotencyKey      String    @unique
+  userId              String
+  betType             String    // SINGLE | MULTIPLE | ACCUMULATOR | SYSTEM | BET_BUILDER
+  status              String    @default("PENDING") // PENDING | PROCESSING | WON | LOST | VOID | CASHED_OUT | CANCELLED | SETTLED | REQUIRES_REVIEW
+  stakeKobo           BigInt
+  combinedOddsScaled  Int
   potentialPayoutKobo BigInt
-  payoutKobo         BigInt    @default(0)
-  isDemo             Boolean   @default(true)
-  placedIp           String?
-  settledAt          DateTime?
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  payoutKobo          BigInt    @default(0)
+  cashOutKobo         BigInt?
+  cashedOutAt         DateTime?
+  systemConfigJson    String?   @db.Text
+  isDemo              Boolean   @default(true)
+  placedIp            String?
+  settledAt           DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   user          User               @relation(fields: [userId], references: [id])
   selections    BetSelection[]

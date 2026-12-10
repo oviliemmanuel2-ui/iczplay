@@ -13,6 +13,7 @@ export interface MarketItem {
   id: string;
   eventId: string;
   type: string;
+  category?: string;
   name: string;
   line: string | null;
   status: string;
@@ -123,4 +124,22 @@ export async function fetchEvents(params: {
 
 export async function fetchEventDetail(id: string) {
   return apiFetch<SportEvent>(`/events/${encodeURIComponent(id)}`);
+}
+
+export async function fetchMarketCatalog() {
+  return apiFetch<{
+    categories: Array<{ code: string; label: string; displayOrder: number }>;
+    templates: Array<{
+      marketType: string;
+      label: string;
+      category: string;
+      sportSlugs: string[];
+      isEnabled: boolean;
+      allowPreMatch: boolean;
+      allowLive: boolean;
+      allowBetBuilder: boolean;
+      allowCashOut: boolean;
+      displayOrder: number;
+    }>;
+  }>('/markets/catalog');
 }

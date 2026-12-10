@@ -47,8 +47,23 @@ export function evaluateSelectionOutcome(
       const line = parseFloat(marketLine || '2.5');
       if (Number.isNaN(line)) return 'VOID';
       if (total === line) return 'VOID';
-      if (selectionCode === 'OVER') return total > line ? 'WON' : 'LOST';
-      if (selectionCode === 'UNDER') return total < line ? 'WON' : 'LOST';
+      if (selectionCode === 'OVER' || selectionCode.startsWith('OVER_')) {
+        return total > line ? 'WON' : 'LOST';
+      }
+      if (selectionCode === 'UNDER' || selectionCode.startsWith('UNDER_')) {
+        return total < line ? 'WON' : 'LOST';
+      }
+      return 'VOID';
+    }
+
+    case 'TEAM_TOTALS': {
+      const line = parseFloat(marketLine || '1.5');
+      if (Number.isNaN(line)) return 'VOID';
+      const upper = selectionCode.toUpperCase();
+      const targetScore = upper.includes('AWAY') ? a : h;
+      if (targetScore === line) return 'VOID';
+      if (upper.includes('OVER')) return targetScore > line ? 'WON' : 'LOST';
+      if (upper.includes('UNDER')) return targetScore < line ? 'WON' : 'LOST';
       return 'VOID';
     }
 
@@ -73,7 +88,8 @@ export function evaluateSelectionOutcome(
       return 'VOID';
     }
 
-    case 'HALF_TIME_RESULT': {
+    case 'HALF_TIME_RESULT':
+    case 'HT_RESULT': {
       const htH = event.htHomeScore ?? 0;
       const htA = event.htAwayScore ?? 0;
       if (selectionCode === 'HOME') return htH > htA ? 'WON' : 'LOST';
@@ -82,13 +98,26 @@ export function evaluateSelectionOutcome(
       return 'VOID';
     }
 
+    case 'HT_FT': {
+      if (event.htHomeScore === null || event.htHomeScore === undefined) return 'VOID';
+      const htH = event.htHomeScore;
+      const htA = event.htAwayScore ?? 0;
+      const htRes = htH > htA ? 'HOME' : htH === htA ? 'DRAW' : 'AWAY';
+      const ftRes = h > a ? 'HOME' : h === a ? 'DRAW' : 'AWAY';
+      const expectedCode = `${htRes}_${ftRes}`;
+      return selectionCode.toUpperCase() === expectedCode ? 'WON' : 'LOST';
+    }
+
     case 'CORRECT_SCORE': {
       const scoreStr = `${h}-${a}`;
       return selectionCode === scoreStr ? 'WON' : 'LOST';
     }
 
     case 'ASIAN_HANDICAP':
-    case 'POINT_SPREAD': {
+    case 'HANDICAP':
+    case 'POINT_SPREAD':
+    case 'RUN_LINE':
+    case 'PUCK_LINE': {
       const line = parseFloat(marketLine || '-1.5');
       if (Number.isNaN(line)) return 'VOID';
       if (selectionCode.startsWith('HOME')) {
@@ -109,8 +138,12 @@ export function evaluateSelectionOutcome(
       if (event.totalCorners === null || event.totalCorners === undefined) return 'VOID';
       const line = parseFloat(marketLine || '9.5');
       if (event.totalCorners === line) return 'VOID';
-      if (selectionCode === 'OVER') return event.totalCorners > line ? 'WON' : 'LOST';
-      if (selectionCode === 'UNDER') return event.totalCorners < line ? 'WON' : 'LOST';
+      if (selectionCode === 'OVER' || selectionCode.startsWith('OVER_')) {
+        return event.totalCorners > line ? 'WON' : 'LOST';
+      }
+      if (selectionCode === 'UNDER' || selectionCode.startsWith('UNDER_')) {
+        return event.totalCorners < line ? 'WON' : 'LOST';
+      }
       return 'VOID';
     }
 
@@ -118,8 +151,12 @@ export function evaluateSelectionOutcome(
       if (event.totalCards === null || event.totalCards === undefined) return 'VOID';
       const line = parseFloat(marketLine || '3.5');
       if (event.totalCards === line) return 'VOID';
-      if (selectionCode === 'OVER') return event.totalCards > line ? 'WON' : 'LOST';
-      if (selectionCode === 'UNDER') return event.totalCards < line ? 'WON' : 'LOST';
+      if (selectionCode === 'OVER' || selectionCode.startsWith('OVER_')) {
+        return event.totalCards > line ? 'WON' : 'LOST';
+      }
+      if (selectionCode === 'UNDER' || selectionCode.startsWith('UNDER_')) {
+        return event.totalCards < line ? 'WON' : 'LOST';
+      }
       return 'VOID';
     }
 

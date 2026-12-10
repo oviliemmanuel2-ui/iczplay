@@ -1,3 +1,4 @@
+import type { SystemBetRule } from '@iczplay/shared';
 import { apiFetch } from './api';
 
 export interface PlacedBet {
@@ -9,6 +10,9 @@ export interface PlacedBet {
   combinedOddsScaled: number;
   potentialPayoutKobo: number;
   payoutKobo: number;
+  cashOutKobo?: number | null;
+  cashedOutAt?: string | null;
+  systemConfigJson?: string | null;
   isDemo: boolean;
   settledAt: string | null;
   createdAt: string;
@@ -28,6 +32,10 @@ export interface PlacedBet {
 export async function validateBetSlip(
   items: Array<{ eventId: string; marketId: string; selectionId: string; expectedOddsScaled?: number }>,
   stakeKobo: number,
+  options?: {
+    betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR' | 'SYSTEM' | 'BET_BUILDER';
+    systemRule?: SystemBetRule;
+  },
 ) {
   return apiFetch<{
     valid: boolean;
@@ -36,9 +44,20 @@ export async function validateBetSlip(
     oddsChanges: Array<{ selectionId: string; previous: number; current: number }>;
     combinedOddsScaled: number;
     potentialPayoutKobo: number;
+    systemSummary?: {
+      systemRule: SystemBetRule;
+      combinationCount: number;
+      totalStakeKobo: number;
+      maxPotentialPayoutKobo: number;
+    };
   }>('/betslip/validate', {
     method: 'POST',
-    body: JSON.stringify({ items, stakeKobo }),
+    body: JSON.stringify({
+      items,
+      stakeKobo,
+      ...(options?.betType ? { betType: options.betType } : {}),
+      ...(options?.systemRule ? { systemRule: options.systemRule } : {}),
+    }),
   });
 }
 
@@ -56,7 +75,9 @@ export async function syncBetSlipToServer(
 export async function placeBet(payload: {
   idempotencyKey: string;
   stakeKobo: number;
-  betType: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR';
+  betType: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR' | 'SYSTEM' | 'BET_BUILDER';
+  systemRule?: SystemBetRule;
+  stakePerComboKobo?: number;
   acceptOddsChanges: boolean;
   selections: Array<{
     eventId: string;
@@ -75,4 +96,21 @@ export async function placeBet(payload: {
 export async function fetchMyBets(status?: string) {
   const qs = status ? `?status=${encodeURIComponent(status)}` : '';
   return apiFetch<PlacedBet[]>(`/bets${qs}`, { auth: true });
+}
+
+export async function fetchCashOutQuote(betId: string) {
+  return apiFetch<{
+    betId: string;
+    eligible: boolean;
+    reason: string | null;
+    cashOutOfferKobo: number;
+  }>(`/bets/${encodeURIComponent(betId)}/cashout-quote`, { auth: true });
+}
+
+export async function executeCashOut(betId: string) {
+  return apiFetch<{
+    bet: PlacedBet;
+    wallet: unknown;
+    cashOutOfferKobo: number;
+  }>(`/bets/${encodeURIComponent(betId)}/cashout`, { method: 'POST', auth: true });
 }

@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { INTERNATIONAL_SPORTS_CATALOG } from '@iczplay/shared';
+import { INTERNATIONAL_SPORTS_CATALOG, getMarketCategory } from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { CacheService } from '../common/cache.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -51,6 +51,7 @@ export interface LiveSnapshotEvent {
     id: string;
     eventId: string;
     type: string;
+    category: string;
     name: string;
     line: string | null;
     status: string;
@@ -170,6 +171,7 @@ export class SportsSyncService {
           id: marketId,
           eventId,
           type: m.type,
+          category: m.category || getMarketCategory(m.type),
           name: m.name,
           line: m.line ?? null,
           status: m.status || 'OPEN',
@@ -525,9 +527,22 @@ export class SportsSyncService {
       status: dbEvent.status,
     });
 
+    if (
+      evt.status === 'POSTPONED' ||
+      evt.status === 'CANCELLED' ||
+      evt.status === 'ABANDONED' ||
+      evt.status === 'FINISHED'
+    ) {
+      await this.prisma.market.updateMany({
+        where: { eventId: dbEvent.id, status: 'OPEN' },
+        data: { status: 'SUSPENDED' },
+      });
+    }
+
     let oddsUpdated = 0;
 
     for (const m of evt.markets) {
+      const mCategory = m.category || getMarketCategory(m.type);
       let existingMarket = await this.prisma.market.findFirst({
         where: {
           eventId: dbEvent.id,
@@ -542,6 +557,7 @@ export class SportsSyncService {
           data: {
             eventId: dbEvent.id,
             type: m.type,
+            category: mCategory,
             name: m.name,
             line: m.line ?? null,
             status: m.status || 'OPEN',
@@ -560,6 +576,12 @@ export class SportsSyncService {
         });
         oddsUpdated += existingMarket.selections.length;
       } else {
+        if (existingMarket.category !== mCategory) {
+          await this.prisma.market.update({
+            where: { id: existingMarket.id },
+            data: { category: mCategory },
+          });
+        }
         for (const s of m.selections) {
           const existingSel = existingMarket.selections.find((x) => x.code === s.code);
           if (!existingSel) {

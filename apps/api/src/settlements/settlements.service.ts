@@ -1,5 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { calculatePotentialPayoutKobo, formatMoney } from '@iczplay/shared';
+import {
+  calculatePotentialPayoutKobo,
+  formatMoney,
+  generateCombinations,
+  getSystemCombinationSizes,
+  SystemBetRule,
+} from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { WalletService } from '../wallet/wallet.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -129,27 +135,84 @@ export class SettlementsService {
     const anyLost = bet.selections.some((s) => s.status === 'LOST');
     const anyPending = bet.selections.some((s) => s.status === 'PENDING');
 
-    if (!anyLost && anyPending) {
-      return null; // Waiting for remaining accumulator legs
-    }
-
     let finalOutcome: 'WON' | 'LOST' | 'VOID';
     let payoutKobo = 0n;
 
-    if (anyLost) {
-      finalOutcome = 'LOST';
-      payoutKobo = 0n;
-    } else {
-      const wonLegs = bet.selections.filter((s) => s.status === 'WON');
-      if (wonLegs.length === 0) {
+    if (bet.betType === 'SYSTEM') {
+      if (anyPending) {
+        return null; // Wait for every selection in system bet to settle
+      }
+      let sysCfg: { systemRule?: SystemBetRule; stakePerComboKobo?: number; combinationCount?: number } = {};
+      if (bet.systemConfigJson) {
+        try {
+          sysCfg = JSON.parse(bet.systemConfigJson) as typeof sysCfg;
+        } catch {
+          sysCfg = {};
+        }
+      }
+      const rule = sysCfg.systemRule || 'DOUBLES';
+      const sizes = getSystemCombinationSizes(rule, bet.selections.length);
+      const comboCount = sizes.reduce(
+        (acc, sz) => acc + generateCombinations(bet.selections, sz).length,
+        0,
+      );
+      const stakePerCombo =
+        sysCfg.stakePerComboKobo !== undefined
+          ? BigInt(sysCfg.stakePerComboKobo)
+          : comboCount > 0
+            ? bet.stakeKobo / BigInt(comboCount)
+            : bet.stakeKobo;
+
+      let totalVoidOnly = 0n;
+      let totalWonCombos = 0;
+
+      for (const size of sizes) {
+        const combos = generateCombinations(bet.selections, size);
+        for (const combo of combos) {
+          if (combo.some((leg) => leg.status === 'LOST')) {
+            continue;
+          }
+          const wonLegs = combo.filter((leg) => leg.status === 'WON');
+          if (wonLegs.length === 0) {
+            payoutKobo += stakePerCombo;
+            totalVoidOnly += stakePerCombo;
+          } else {
+            totalWonCombos += 1;
+            payoutKobo += calculatePotentialPayoutKobo(
+              stakePerCombo,
+              wonLegs.map((w) => w.oddsScaled),
+            );
+          }
+        }
+      }
+
+      if (payoutKobo === 0n) {
+        finalOutcome = 'LOST';
+      } else if (totalWonCombos === 0 && totalVoidOnly === bet.stakeKobo) {
         finalOutcome = 'VOID';
-        payoutKobo = bet.stakeKobo;
       } else {
         finalOutcome = 'WON';
-        payoutKobo = calculatePotentialPayoutKobo(
-          bet.stakeKobo,
-          wonLegs.map((s) => s.oddsScaled),
-        );
+      }
+    } else {
+      if (!anyLost && anyPending) {
+        return null; // Waiting for remaining accumulator legs
+      }
+
+      if (anyLost) {
+        finalOutcome = 'LOST';
+        payoutKobo = 0n;
+      } else {
+        const wonLegs = bet.selections.filter((s) => s.status === 'WON');
+        if (wonLegs.length === 0) {
+          finalOutcome = 'VOID';
+          payoutKobo = bet.stakeKobo;
+        } else {
+          finalOutcome = 'WON';
+          payoutKobo = calculatePotentialPayoutKobo(
+            bet.stakeKobo,
+            wonLegs.map((s) => s.oddsScaled),
+          );
+        }
       }
     }
 

@@ -190,6 +190,7 @@ describe('ICZPLAY International Markets, Multi-Currency & External Provider Test
           id: 'mkt_1',
           eventId: 'espn_epl_1001',
           type: '1X2',
+          category: 'MAIN',
           name: 'Match Result (1X2)',
           line: null,
           status: 'OPEN',
@@ -247,7 +248,7 @@ describe('ICZPLAY International Markets, Multi-Currency & External Provider Test
     );
     expect(duplicateResult.valid).toBe(false);
     expect(duplicateResult.issues).toContain(
-      'Multiple selections from the same match cannot be combined in one accumulator',
+      'Multiple selections from the same match cannot be combined outside Bet Builder',
     );
   });
 });

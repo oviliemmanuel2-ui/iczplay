@@ -15,6 +15,7 @@ import {
   CheckCheck,
   Globe2,
 } from 'lucide-react';
+import { OddsFormat } from '@iczplay/shared';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLocale } from '@/contexts/LocaleContext';
 import { useSocket } from '@/contexts/SocketContext';
@@ -43,9 +44,11 @@ export function Header() {
     selectedCountry,
     currency,
     timezone,
+    oddsFormat,
     setCountry,
     setCurrency,
     setTimezone,
+    setOddsFormat,
     formatAmount,
   } = useLocale();
   const { connected } = useSocket();
@@ -208,6 +211,18 @@ export function Header() {
                         {tz}
                       </option>
                     ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">Odds Display Format</label>
+                  <select
+                    value={oddsFormat}
+                    onChange={(e) => setOddsFormat(e.target.value as OddsFormat)}
+                    className="w-full rounded-xl border border-[#2D3F61] bg-[#101C35] px-2.5 py-2 text-xs text-white"
+                  >
+                    <option value="DECIMAL">Decimal (2.50)</option>
+                    <option value="FRACTIONAL">Fractional (3/2)</option>
+                    <option value="AMERICAN">American (+150)</option>
                   </select>
                 </div>
               </div>

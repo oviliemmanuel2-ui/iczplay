@@ -36,6 +36,7 @@ import {
   UpdateCurrencyDto,
   UpdateCustomerStatusDto,
   UpdateEventDto,
+  UpdateMarketConfigDto,
   UpdateMarketStatusDto,
   UpdateSelectionOddsDto,
   UpdateSettingDto,
@@ -360,5 +361,21 @@ export class AdminController {
     @Req() req: { admin: JwtAdminPayload; ip?: string },
   ) {
     return this.adminService.triggerProviderSync(body.sportSlug, req.admin, req.ip);
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Get('market-configs')
+  listMarketConfigs() {
+    return this.adminService.listMarketConfigs();
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Patch('market-configs/:marketType')
+  updateMarketConfig(
+    @Param('marketType') marketType: string,
+    @Body() body: UpdateMarketConfigDto,
+    @Req() req: { admin: JwtAdminPayload; ip?: string },
+  ) {
+    return this.adminService.updateMarketConfig(marketType, body, req.admin, req.ip);
   }
 }

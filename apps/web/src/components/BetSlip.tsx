@@ -2,8 +2,12 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Trash2, X, AlertCircle, CheckCircle2, Receipt, Loader2, Sparkles } from 'lucide-react';
-import { calculatePotentialPayoutKobo, formatOdds } from '@iczplay/shared';
+import { Trash2, X, AlertCircle, CheckCircle2, Receipt, Loader2, Sparkles, Layers } from 'lucide-react';
+import {
+  calculatePotentialPayoutKobo,
+  calculateSystemBetSummary,
+  SystemBetRule,
+} from '@iczplay/shared';
 import { useBetSlip } from '@/contexts/BetSlipContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLocale } from '@/contexts/LocaleContext';
@@ -12,6 +16,14 @@ import { ApiError } from '@/services/api';
 import { placeBet, validateBetSlip } from '@/services/betting';
 import { WalletSummary } from '@/services/auth';
 
+const SYSTEM_RULES: Array<{ code: SystemBetRule; label: string }> = [
+  { code: 'DOUBLES', label: 'Doubles (2-folds, 3+ legs)' },
+  { code: 'TRIXIE', label: 'Trixie (3x2 + 1x3 = 4 bets, 3 legs)' },
+  { code: 'PATENT', label: 'Patent (3x1 + 3x2 + 1x3 = 7 bets, 3 legs)' },
+  { code: 'TREBLES', label: 'Trebles (3-folds, 4+ legs)' },
+  { code: 'YANKEE', label: 'Yankee (6x2 + 4x3 + 1x4 = 11 bets, 4 legs)' },
+];
+
 export function BetSlip() {
   const {
     items,
@@ -19,6 +31,7 @@ export function BetSlip() {
     stakeKobo,
     combinedOddsScaled,
     potentialPayoutKobo,
+    isBetBuilder,
     isMobileOpen,
     setMobileOpen,
     setStakeNaira,
@@ -27,12 +40,13 @@ export function BetSlip() {
     clearSlip,
   } = useBetSlip();
   const { user, updateWallet } = useAuth();
-  const { currency, currencyConfig, formatAmount, isJurisdictionRestricted } = useLocale();
+  const { currency, currencyConfig, formatAmount, formatOddsDisplay, isJurisdictionRestricted } = useLocale();
   const { pushToast } = useToast();
   const quickStakes = currencyConfig.quickStakesMajor || [5, 10, 25, 50, 100];
   const minStakeMinor = currencyConfig.minStakeMinor || 100;
 
-  const [betMode, setBetMode] = useState<'ACCUMULATOR' | 'SINGLES'>('ACCUMULATOR');
+  const [betMode, setBetMode] = useState<'ACCUMULATOR' | 'SINGLES' | 'SYSTEM'>('ACCUMULATOR');
+  const [systemRule, setSystemRule] = useState<SystemBetRule>('DOUBLES');
   const [acceptOddsChanges, setAcceptOddsChanges] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -42,7 +56,32 @@ export function BetSlip() {
     Array<{ selectionId: string; previous: number; current: number }>
   >([]);
 
-  const effectiveMode = items.length <= 1 ? 'ACCUMULATOR' : betMode;
+  const effectiveMode: 'SINGLE' | 'ACCUMULATOR' | 'SINGLES' | 'SYSTEM' | 'BET_BUILDER' =
+    items.length <= 1
+      ? 'SINGLE'
+      : isBetBuilder
+        ? 'BET_BUILDER'
+        : betMode === 'SYSTEM' && items.length < 3
+          ? 'ACCUMULATOR'
+          : betMode;
+
+  const systemSummary = useMemo(() => {
+    if (effectiveMode !== 'SYSTEM' || items.length < 3) return null;
+    try {
+      const summary = calculateSystemBetSummary(
+        items.map((i) => i.oddsScaled),
+        BigInt(Math.max(0, stakeKobo)),
+        systemRule,
+      );
+      return {
+        combinationCount: summary.combinationCount,
+        totalStakeKobo: Number(summary.totalStakeMinor),
+        maxPotentialPayoutKobo: Number(summary.maxPotentialPayoutMinor),
+      };
+    } catch {
+      return null;
+    }
+  }, [effectiveMode, items, stakeKobo, systemRule]);
 
   const singlesPotentialPayoutKobo = useMemo(() => {
     if (items.length === 0 || stakeKobo <= 0) return 0;
@@ -61,6 +100,10 @@ export function BetSlip() {
       setErrorMsg(null);
       return;
     }
+    const validateType =
+      effectiveMode === 'SINGLES'
+        ? 'SINGLE'
+        : effectiveMode;
     const timer = setTimeout(() => {
       void validateBetSlip(
         items.map((i) => ({
@@ -70,6 +113,10 @@ export function BetSlip() {
           expectedOddsScaled: i.oddsScaled,
         })),
         stakeKobo,
+        {
+          betType: validateType,
+          systemRule: effectiveMode === 'SYSTEM' ? systemRule : undefined,
+        },
       )
         .then((res) => {
           setValidationIssues(res.issues);
@@ -78,7 +125,7 @@ export function BetSlip() {
         .catch(() => {});
     }, 300);
     return () => clearTimeout(timer);
-  }, [items, stakeKobo]);
+  }, [items, stakeKobo, effectiveMode, systemRule]);
 
   const handleAcceptOddsUpdates = () => {
     if (pendingOddsChanges.length === 0) return;
@@ -148,8 +195,18 @@ export function BetSlip() {
       } else {
         const res = await placeBet({
           idempotencyKey: makeKey(),
-          stakeKobo,
-          betType: items.length === 1 ? 'SINGLE' : 'ACCUMULATOR',
+          stakeKobo: effectiveMode === 'SYSTEM' && systemSummary ? systemSummary.totalStakeKobo : stakeKobo,
+          betType:
+            effectiveMode === 'SYSTEM'
+              ? 'SYSTEM'
+              : effectiveMode === 'BET_BUILDER'
+                ? 'BET_BUILDER'
+                : items.length === 1
+                  ? 'SINGLE'
+                  : 'ACCUMULATOR',
+          ...(effectiveMode === 'SYSTEM'
+            ? { systemRule, stakePerComboKobo: stakeKobo }
+            : {}),
           acceptOddsChanges,
           selections: items.map((i) => ({
             eventId: i.eventId,
@@ -251,30 +308,63 @@ export function BetSlip() {
             <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFB020]/15 px-3 py-1 text-[11px] font-bold text-[#FFB020] border border-[#FFB020]/35">
               Single Bet
             </div>
+          ) : effectiveMode === 'BET_BUILDER' ? (
+            <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFB020]/15 px-3 py-1 text-[11px] font-bold text-[#FFB020] border border-[#FFB020]/35">
+              <Layers className="h-3.5 w-3.5" /> Same-Game Bet Builder ({items.length} Legs)
+            </div>
           ) : (
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#101C35] p-1 border border-[#2D3F61]">
-              <button
-                type="button"
-                onClick={() => setBetMode('ACCUMULATOR')}
-                className={`rounded-lg py-1.5 text-[11px] font-bold transition flex items-center justify-center gap-1 ${
-                  betMode === 'ACCUMULATOR'
-                    ? 'bg-[#00E676] text-[#101C35]'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                <Sparkles className="h-3 w-3" /> Accumulator ({items.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setBetMode('SINGLES')}
-                className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
-                  betMode === 'SINGLES'
-                    ? 'bg-[#00E676] text-[#101C35]'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Singles ({items.length}x)
-              </button>
+            <div className="space-y-2">
+              <div className={`grid ${items.length >= 3 ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 rounded-xl bg-[#101C35] p-1 border border-[#2D3F61]`}>
+                <button
+                  type="button"
+                  onClick={() => setBetMode('ACCUMULATOR')}
+                  className={`rounded-lg py-1.5 text-[11px] font-bold transition flex items-center justify-center gap-1 ${
+                    effectiveMode === 'ACCUMULATOR'
+                      ? 'bg-[#00E676] text-[#101C35]'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" /> Acca ({items.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBetMode('SINGLES')}
+                  className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
+                    effectiveMode === 'SINGLES'
+                      ? 'bg-[#00E676] text-[#101C35]'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Singles ({items.length}x)
+                </button>
+                {items.length >= 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setBetMode('SYSTEM')}
+                    className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
+                      effectiveMode === 'SYSTEM'
+                        ? 'bg-[#FFB020] text-[#101C35]'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    System
+                  </button>
+                )}
+              </div>
+
+              {effectiveMode === 'SYSTEM' && (
+                <select
+                  value={systemRule}
+                  onChange={(e) => setSystemRule(e.target.value as SystemBetRule)}
+                  className="w-full rounded-xl border border-[#2D3F61] bg-[#101C35] px-2.5 py-2 text-[11px] font-semibold text-white"
+                >
+                  {SYSTEM_RULES.map((r) => (
+                    <option key={r.code} value={r.code}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           )}
 
@@ -292,7 +382,7 @@ export function BetSlip() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="rounded-lg bg-[#1E2B43] border border-[#2D3F61] px-2.5 py-1 font-extrabold text-[#00E676] tabular-nums">
-                      {formatOdds(item.oddsScaled)}
+                      {formatOddsDisplay(item.oddsScaled)}
                     </span>
                     <button
                       onClick={() => removeSelection(item.selectionId)}
@@ -330,8 +420,8 @@ export function BetSlip() {
                         {sel?.selectionName || chg.selectionId}
                       </span>
                       <span className="font-bold tabular-nums shrink-0 text-white">
-                        {formatOdds(chg.previous)} →{' '}
-                        <span className="text-[#00E676]">{formatOdds(chg.current)}</span>
+                        {formatOddsDisplay(chg.previous)} →{' '}
+                        <span className="text-[#00E676]">{formatOddsDisplay(chg.current)}</span>
                       </span>
                     </div>
                   );
@@ -352,7 +442,9 @@ export function BetSlip() {
               <span className="font-semibold text-slate-200">
                 {effectiveMode === 'SINGLES' && items.length >= 2
                   ? `Stake per Single (${user?.wallet?.currency || currency})`
-                  : `Stake (${user?.wallet?.currency || currency})`}
+                  : effectiveMode === 'SYSTEM'
+                    ? `Stake per Combo (${user?.wallet?.currency || currency})`
+                    : `Stake (${user?.wallet?.currency || currency})`}
               </span>
               <input
                 type="number"
@@ -395,21 +487,32 @@ export function BetSlip() {
                     {formatAmount(stakeKobo * items.length, user?.wallet?.currency)}
                   </span>
                 </div>
+              ) : effectiveMode === 'SYSTEM' && systemSummary ? (
+                <div className="flex justify-between">
+                  <span className="text-slate-300">Total Stake ({systemSummary.combinationCount} Combos)</span>
+                  <span className="font-extrabold text-[#FFB020] tabular-nums">
+                    {formatAmount(systemSummary.totalStakeKobo, user?.wallet?.currency)}
+                  </span>
+                </div>
               ) : (
                 <div className="flex justify-between">
                   <span className="text-slate-300">Combined Odds</span>
                   <span className="font-extrabold text-[#FFB020] tabular-nums">
-                    {formatOdds(combinedOddsScaled)}
+                    {formatOddsDisplay(combinedOddsScaled)}
                   </span>
                 </div>
               )}
               <div className="flex justify-between text-sm items-baseline">
-                <span className="text-white font-semibold">Potential Return</span>
+                <span className="text-white font-semibold">
+                  {effectiveMode === 'SYSTEM' ? 'Max Potential Return' : 'Potential Return'}
+                </span>
                 <span className="font-black text-base text-[#00E676] tabular-nums">
                   {formatAmount(
                     effectiveMode === 'SINGLES' && items.length >= 2
                       ? singlesPotentialPayoutKobo
-                      : potentialPayoutKobo,
+                      : effectiveMode === 'SYSTEM' && systemSummary
+                        ? systemSummary.maxPotentialPayoutKobo
+                        : potentialPayoutKobo,
                     user?.wallet?.currency,
                   )}
                 </span>
@@ -430,6 +533,7 @@ export function BetSlip() {
                   validationIssues.length > 0 ||
                   (!acceptOddsChanges && pendingOddsChanges.length > 0) ||
                   stakeKobo < minStakeMinor ||
+                  (effectiveMode === 'SYSTEM' && (!systemSummary || systemSummary.combinationCount === 0)) ||
                   isJurisdictionRestricted
                 }
                 onClick={handlePlaceBet}
@@ -440,7 +544,11 @@ export function BetSlip() {
                   ? 'Validating & Placing Bet...'
                   : effectiveMode === 'SINGLES' && items.length >= 2
                     ? `Place ${items.length} Single Bets`
-                    : 'Place Demo Bet'}
+                    : effectiveMode === 'SYSTEM' && systemSummary
+                      ? `Place System Bet (${systemSummary.combinationCount}x)`
+                      : effectiveMode === 'BET_BUILDER'
+                        ? 'Place Bet Builder'
+                        : 'Place Demo Bet'}
               </button>
             ) : (
               <Link

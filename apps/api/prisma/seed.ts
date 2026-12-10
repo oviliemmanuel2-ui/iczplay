@@ -5,6 +5,7 @@ import {
   AdminPermissionCode,
   AdminRoleCode,
   DEFAULT_INTERNATIONAL_COUNTRIES,
+  DEFAULT_MARKET_TEMPLATES,
   INTERNATIONAL_SPORTS_CATALOG,
   SUPPORTED_CURRENCIES,
 } from '@iczplay/shared';
@@ -552,8 +553,42 @@ async function main() {
       isActive: Boolean(process.env.API_SPORTS_KEY),
     },
   });
+  await prisma.sportsDataSource.upsert({
+    where: { code: 'ESPN_LIVE_FEED' },
+    update: { isActive: process.env.ESPN_FEED_ENABLED !== 'false' },
+    create: {
+      code: 'ESPN_LIVE_FEED',
+      name: 'ESPN Live Sports Feed',
+      isActive: process.env.ESPN_FEED_ENABLED !== 'false',
+    },
+  });
 
-  // 6. All 16 International Sports
+  // 5b. Betting Market Category Templates
+  for (const tpl of DEFAULT_MARKET_TEMPLATES) {
+    await prisma.marketTemplateConfig.upsert({
+      where: { marketType: tpl.marketType },
+      update: {
+        label: tpl.label,
+        category: tpl.category,
+        sportSlugsJson: JSON.stringify(tpl.sportSlugs),
+        displayOrder: tpl.displayOrder,
+      },
+      create: {
+        marketType: tpl.marketType,
+        label: tpl.label,
+        category: tpl.category,
+        sportSlugsJson: JSON.stringify(tpl.sportSlugs),
+        isEnabled: tpl.isEnabled,
+        allowPreMatch: tpl.allowPreMatch,
+        allowLive: tpl.allowLive,
+        allowBetBuilder: tpl.allowBetBuilder,
+        allowCashOut: tpl.allowCashOut,
+        displayOrder: tpl.displayOrder,
+      },
+    });
+  }
+
+  // 6. All 20 International Sports
   const sportMap: Record<string, string> = {};
   for (const sp of INTERNATIONAL_SPORTS_CATALOG) {
     const rec = await prisma.sport.upsert({

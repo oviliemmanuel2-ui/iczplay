@@ -6,9 +6,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  calculateCashOutOfferMinor,
   calculateCombinedOddsScaled,
   calculatePotentialPayoutKobo,
+  calculateSystemBetSummary,
   formatMoney,
+  SystemBetRule,
 } from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { WalletService } from '../wallet/wallet.service';
@@ -16,6 +19,7 @@ import { ResponsibleGamblingService } from '../responsible-gambling/rg.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { RiskService } from '../risk/risk.service';
 import { InternationalService } from '../international/international.service';
+import { SportsService } from '../sports/sports.service';
 import { generateRef } from '../common/crypto.util';
 
 @Injectable()
@@ -27,6 +31,7 @@ export class BettingService {
     private readonly notifications: NotificationsService,
     private readonly risk: RiskService,
     private readonly international: InternationalService,
+    private readonly sportsService: SportsService,
   ) {}
 
   private serializeBet(bet: {
@@ -40,6 +45,9 @@ export class BettingService {
     combinedOddsScaled: number;
     potentialPayoutKobo: bigint;
     payoutKobo: bigint;
+    cashOutKobo?: bigint | null;
+    cashedOutAt?: Date | null;
+    systemConfigJson?: string | null;
     isDemo: boolean;
     settledAt: Date | null;
     createdAt: Date;
@@ -59,6 +67,7 @@ export class BettingService {
       stakeKobo: Number(bet.stakeKobo),
       potentialPayoutKobo: Number(bet.potentialPayoutKobo),
       payoutKobo: Number(bet.payoutKobo),
+      cashOutKobo: bet.cashOutKobo !== null && bet.cashOutKobo !== undefined ? Number(bet.cashOutKobo) : null,
       settlement: bet.settlement
         ? {
             ...bet.settlement,
@@ -73,7 +82,9 @@ export class BettingService {
     dto: {
       idempotencyKey: string;
       stakeKobo: number;
-      betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR';
+      betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR' | 'SYSTEM' | 'BET_BUILDER';
+      systemRule?: SystemBetRule;
+      stakePerComboKobo?: number;
       acceptOddsChanges?: boolean;
       selections: Array<{
         eventId: string;
@@ -120,16 +131,18 @@ export class BettingService {
     }
 
     const currency = user.wallet?.currency || user.profile?.currency || 'USD';
-    const stakeKobo = BigInt(Math.round(dto.stakeKobo));
+    let stakeKobo = BigInt(Math.round(dto.stakeKobo));
 
     // 3. Currency / System limits
-    const [settings, curLimits] = await Promise.all([
+    const [settings, curLimits, marketConfigs] = await Promise.all([
       this.prisma.systemSetting.findMany({
         where: { key: { in: ['MIN_STAKE_KOBO', 'MAX_STAKE_KOBO', 'MAX_PAYOUT_KOBO'] } },
       }),
       this.international.getCurrencyLimits(currency),
+      this.sportsService.listMarketConfigs(),
     ]);
     const setMap = new Map(settings.map((s) => [s.key, s.value]));
+    const cfgMap = new Map(marketConfigs.map((c) => [c.marketType, c]));
     const minStake = setMap.has('MIN_STAKE_KOBO')
       ? BigInt(setMap.get('MIN_STAKE_KOBO')!)
       : curLimits.minStakeMinor;
@@ -140,20 +153,42 @@ export class BettingService {
       ? BigInt(setMap.get('MAX_PAYOUT_KOBO')!)
       : curLimits.maxPayoutMinor;
 
-    if (stakeKobo < minStake) {
-      throw new BadRequestException(`Minimum stake is ${formatMoney(minStake, currency)}`);
-    }
-    if (stakeKobo > maxStake) {
-      throw new BadRequestException(`Maximum stake is ${formatMoney(maxStake, currency)}`);
-    }
-
-    // 4. Responsible gambling limits & self-exclusion check
-    await this.rg.assertCanBet(userId, stakeKobo);
-
-    // 5. Duplicate event check within same accumulator
+    // 5. Structure validation per betType (SINGLE | MULTIPLE | ACCUMULATOR | SYSTEM | BET_BUILDER)
     const eventIds = dto.selections.map((s) => s.eventId);
-    if (new Set(eventIds).size !== eventIds.length) {
-      throw new BadRequestException('Multiple selections from the same match cannot be combined in one accumulator');
+    const marketIds = dto.selections.map((s) => s.marketId);
+    const requestedType = dto.betType;
+
+    if (requestedType === 'BET_BUILDER') {
+      if (dto.selections.length < 2) {
+        throw new BadRequestException('Bet Builder requires at least 2 selections from the same match');
+      }
+      if (new Set(eventIds).size !== 1) {
+        throw new BadRequestException('Bet Builder selections must belong to the same match');
+      }
+      if (new Set(marketIds).size !== marketIds.length) {
+        throw new BadRequestException('Bet Builder cannot combine multiple selections from the same market');
+      }
+    } else {
+      if (new Set(eventIds).size !== eventIds.length) {
+        throw new BadRequestException('Multiple selections from the same match cannot be combined outside Bet Builder');
+      }
+      if (requestedType === 'SYSTEM') {
+        if (!dto.systemRule) {
+          throw new BadRequestException('systemRule is required for System bets');
+        }
+        if ((dto.systemRule === 'TRIXIE' || dto.systemRule === 'PATENT') && dto.selections.length !== 3) {
+          throw new BadRequestException(`${dto.systemRule} requires exactly 3 selections`);
+        }
+        if (dto.systemRule === 'YANKEE' && dto.selections.length !== 4) {
+          throw new BadRequestException('YANKEE requires exactly 4 selections');
+        }
+        if (dto.systemRule === 'DOUBLES' && dto.selections.length < 3) {
+          throw new BadRequestException('DOUBLES system requires at least 3 selections');
+        }
+        if (dto.systemRule === 'TREBLES' && dto.selections.length < 4) {
+          throw new BadRequestException('TREBLES system requires at least 4 selections');
+        }
+      }
     }
 
     // 6. Validate events, markets, selections, and current odds
@@ -198,6 +233,21 @@ export class BettingService {
       if (sel.status !== 'ACTIVE') {
         throw new BadRequestException(`Selection unavailable: ${sel.name}`);
       }
+      const mCfg = cfgMap.get(sel.market.type);
+      if (mCfg) {
+        if (!mCfg.isEnabled) {
+          throw new BadRequestException(`Market category disabled by admin: ${sel.market.name}`);
+        }
+        if (evt.status === 'LIVE' && !mCfg.allowLive) {
+          throw new BadRequestException(`Live betting is disabled for ${sel.market.name}`);
+        }
+        if (evt.status === 'UPCOMING' && !mCfg.allowPreMatch) {
+          throw new BadRequestException(`Pre-match betting is disabled for ${sel.market.name}`);
+        }
+        if (requestedType === 'BET_BUILDER' && !mCfg.allowBetBuilder) {
+          throw new BadRequestException(`${sel.market.name} is not eligible for Bet Builder`);
+        }
+      }
       if (
         item.expectedOddsScaled !== undefined &&
         item.expectedOddsScaled !== sel.oddsScaled &&
@@ -222,6 +272,14 @@ export class BettingService {
       });
     }
 
+    if (requestedType === 'BET_BUILDER') {
+      const types = new Set(selectionRecords.map((r) => r.market.type));
+      const hasDrawPick = acceptedSelections.some((s) => s.selectionCode === 'DRAW');
+      if (hasDrawPick && types.has('DRAW_NO_BET')) {
+        throw new BadRequestException('Draw selection is incompatible with Draw No Bet in Bet Builder');
+      }
+    }
+
     if (oddsChanges.length > 0) {
       throw new ConflictException({
         code: 'ODDS_CHANGED',
@@ -231,8 +289,38 @@ export class BettingService {
     }
 
     const oddsList = acceptedSelections.map((s) => s.oddsScaled);
-    const combinedOddsScaled = calculateCombinedOddsScaled(oddsList);
-    const potentialPayoutKobo = calculatePotentialPayoutKobo(stakeKobo, oddsList);
+    let combinedOddsScaled = calculateCombinedOddsScaled(oddsList);
+    let potentialPayoutKobo = 0n;
+    let systemConfigJson: string | null = null;
+
+    if (requestedType === 'SYSTEM' && dto.systemRule) {
+      const perCombo = BigInt(Math.round(dto.stakePerComboKobo ?? dto.stakeKobo));
+      const summary = calculateSystemBetSummary(oddsList, perCombo, dto.systemRule);
+      if (summary.combinationCount === 0) {
+        throw new BadRequestException(`Invalid selection count for ${dto.systemRule} system bet`);
+      }
+      stakeKobo = summary.totalStakeMinor;
+      potentialPayoutKobo = summary.maxPotentialPayoutMinor;
+      combinedOddsScaled =
+        stakeKobo > 0n ? Math.max(100, Number((potentialPayoutKobo * 100n) / stakeKobo)) : 100;
+      systemConfigJson = JSON.stringify({
+        systemRule: dto.systemRule,
+        combinationCount: summary.combinationCount,
+        stakePerComboKobo: Number(perCombo),
+      });
+    } else {
+      potentialPayoutKobo = calculatePotentialPayoutKobo(stakeKobo, oddsList);
+    }
+
+    if (stakeKobo < minStake) {
+      throw new BadRequestException(`Minimum stake is ${formatMoney(minStake, currency)}`);
+    }
+    if (stakeKobo > maxStake) {
+      throw new BadRequestException(`Maximum stake is ${formatMoney(maxStake, currency)}`);
+    }
+
+    // 4. Responsible gambling limits & self-exclusion check
+    await this.rg.assertCanBet(userId, stakeKobo);
 
     if (potentialPayoutKobo > maxPayout) {
       throw new BadRequestException(
@@ -241,11 +329,15 @@ export class BettingService {
     }
 
     const betType =
-      acceptedSelections.length === 1
-        ? 'SINGLE'
-        : dto.betType === 'MULTIPLE'
-          ? 'MULTIPLE'
-          : 'ACCUMULATOR';
+      requestedType === 'SYSTEM'
+        ? 'SYSTEM'
+        : requestedType === 'BET_BUILDER'
+          ? 'BET_BUILDER'
+          : acceptedSelections.length === 1
+            ? 'SINGLE'
+            : dto.betType === 'MULTIPLE'
+              ? 'MULTIPLE'
+              : 'ACCUMULATOR';
 
     const reference = generateRef('BET');
 
@@ -267,6 +359,7 @@ export class BettingService {
           stakeKobo,
           combinedOddsScaled,
           potentialPayoutKobo,
+          systemConfigJson,
           isDemo: true,
           placedIp: ipAddress,
           selections: {
@@ -351,6 +444,180 @@ export class BettingService {
             })),
           }
         : null,
+    };
+  }
+
+  async getCashOutQuote(userId: string, betId: string) {
+    const [bet, marketConfigs] = await Promise.all([
+      this.prisma.bet.findFirst({
+        where: { id: betId, userId },
+        include: {
+          selections: {
+            include: {
+              event: true,
+              market: true,
+              selection: true,
+            },
+          },
+        },
+      }),
+      this.sportsService.listMarketConfigs(),
+    ]);
+    if (!bet) throw new NotFoundException('Bet not found');
+
+    if (bet.status !== 'PENDING') {
+      return {
+        betId: bet.id,
+        eligible: false,
+        reason: `Bet is already ${bet.status}`,
+        cashOutOfferKobo: 0,
+      };
+    }
+
+    if (bet.betType === 'SYSTEM') {
+      return {
+        betId: bet.id,
+        eligible: false,
+        reason: 'Cash-out is not available for multi-combination system bets',
+        cashOutOfferKobo: 0,
+      };
+    }
+
+    const cfgMap = new Map(marketConfigs.map((c) => [c.marketType, c]));
+    const liveOdds: number[] = [];
+
+    for (const leg of bet.selections) {
+      if (leg.status === 'LOST' || leg.status === 'VOID') {
+        return {
+          betId: bet.id,
+          eligible: false,
+          reason: 'One or more legs are already settled',
+          cashOutOfferKobo: 0,
+        };
+      }
+      if (leg.event.status !== 'LIVE' && leg.event.status !== 'UPCOMING') {
+        return {
+          betId: bet.id,
+          eligible: false,
+          reason: `Cash-out suspended: ${leg.eventName} is ${leg.event.status}`,
+          cashOutOfferKobo: 0,
+        };
+      }
+      if (leg.market.status !== 'OPEN' || leg.selection.status !== 'ACTIVE') {
+        return {
+          betId: bet.id,
+          eligible: false,
+          reason: `Cash-out unavailable: ${leg.marketName} is suspended or closed`,
+          cashOutOfferKobo: 0,
+        };
+      }
+      const cfg = cfgMap.get(leg.market.type);
+      if (cfg && !cfg.allowCashOut) {
+        return {
+          betId: bet.id,
+          eligible: false,
+          reason: `Cash-out is disabled for ${leg.market.name}`,
+          cashOutOfferKobo: 0,
+        };
+      }
+      if (leg.status === 'WON') {
+        liveOdds.push(100);
+      } else {
+        liveOdds.push(leg.selection.oddsScaled);
+      }
+    }
+
+    const currentLiveCombinedOddsScaled = calculateCombinedOddsScaled(liveOdds);
+    const offerKobo = calculateCashOutOfferMinor({
+      stakeMinor: bet.stakeKobo,
+      lockedCombinedOddsScaled: bet.combinedOddsScaled,
+      currentLiveCombinedOddsScaled,
+      marginBps: 500,
+      maxPayoutMinor: bet.potentialPayoutKobo,
+    });
+
+    return {
+      betId: bet.id,
+      eligible: offerKobo > 0n,
+      reason: offerKobo > 0n ? null : 'Cash-out offer unavailable',
+      cashOutOfferKobo: Number(offerKobo),
+    };
+  }
+
+  async cashOutBet(userId: string, betId: string) {
+    const quote = await this.getCashOutQuote(userId, betId);
+    if (!quote.eligible || quote.cashOutOfferKobo <= 0) {
+      throw new BadRequestException(quote.reason || 'Cash-out is not currently available');
+    }
+
+    const offerKobo = BigInt(quote.cashOutOfferKobo);
+    const settlementRef = generateRef('CSH');
+
+    const { bet, wallet } = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.bet.updateMany({
+        where: { id: betId, userId, status: 'PENDING' },
+        data: { status: 'PROCESSING' },
+      });
+      if (claimed.count === 0) {
+        throw new BadRequestException('Bet has already been settled or cashed out');
+      }
+
+      const existingBet = await tx.bet.findUniqueOrThrow({ where: { id: betId } });
+      const { ledgerTx, wallet: updatedWallet } = await this.walletService.settleBetCashOut(tx, {
+        userId,
+        stakeKobo: existingBet.stakeKobo,
+        cashOutKobo: offerKobo,
+        betReference: existingBet.reference,
+      });
+
+      await tx.settlement.create({
+        data: {
+          betId: existingBet.id,
+          reference: settlementRef,
+          outcome: 'CASHED_OUT',
+          payoutKobo: offerKobo,
+          ledgerTxId: ledgerTx.id,
+          settledBy: `USER:${userId}`,
+        },
+      });
+
+      const updatedBet = await tx.bet.update({
+        where: { id: existingBet.id },
+        data: {
+          status: 'CASHED_OUT',
+          payoutKobo: offerKobo,
+          cashOutKobo: offerKobo,
+          cashedOutAt: new Date(),
+          settledAt: new Date(),
+        },
+        include: { selections: true, settlement: true },
+      });
+
+      await tx.betStatusHistory.create({
+        data: {
+          betId: existingBet.id,
+          fromStatus: 'PENDING',
+          toStatus: 'CASHED_OUT',
+          reason: `Cashed out (${settlementRef})`,
+          actorId: userId,
+        },
+      });
+
+      return { bet: updatedBet, wallet: updatedWallet };
+    });
+
+    this.walletService.emitWalletUpdate(userId, wallet);
+    await this.notifications.create({
+      userId,
+      category: 'SETTLEMENT',
+      title: `Bet Cashed Out: ${bet.reference}`,
+      message: `Your bet ${bet.reference} was cashed out for ${formatMoney(offerKobo, wallet.currency)}.`,
+    });
+
+    return {
+      bet: this.serializeBet(bet),
+      wallet,
+      cashOutOfferKobo: Number(offerKobo),
     };
   }
 }

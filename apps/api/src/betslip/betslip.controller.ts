@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsArray, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, ValidateNested } from 'class-validator';
+import { IsArray, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, ValidateNested } from 'class-validator';
 import { JwtAuthGuard, JwtUserPayload } from '../common/guards/auth.guards';
 import { BetslipService } from './betslip.service';
 
@@ -38,6 +38,16 @@ class ValidateSlipDto {
   @IsNumber()
   stakeKobo!: number;
 
+  @IsString()
+  @IsIn(['SINGLE', 'MULTIPLE', 'ACCUMULATOR', 'SYSTEM', 'BET_BUILDER'])
+  @IsOptional()
+  betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR' | 'SYSTEM' | 'BET_BUILDER';
+
+  @IsString()
+  @IsIn(['DOUBLES', 'TREBLES', 'TRIXIE', 'PATENT', 'YANKEE'])
+  @IsOptional()
+  systemRule?: 'DOUBLES' | 'TREBLES' | 'TRIXIE' | 'PATENT' | 'YANKEE';
+
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => SlipItemDto)
@@ -72,6 +82,9 @@ export class BetslipController {
 
   @Post('validate')
   validate(@Body() dto: ValidateSlipDto) {
-    return this.betslipService.validateSelections(dto.items, dto.stakeKobo);
+    return this.betslipService.validateSelections(dto.items, dto.stakeKobo, {
+      betType: dto.betType,
+      systemRule: dto.systemRule,
+    });
   }
 }

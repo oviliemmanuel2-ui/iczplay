@@ -21,10 +21,24 @@ interface EventRow {
   }>;
 }
 
+interface MarketConfigRow {
+  marketType: string;
+  label: string;
+  category: string;
+  sportSlugs: string[];
+  isEnabled: boolean;
+  allowPreMatch: boolean;
+  allowLive: boolean;
+  allowBetBuilder: boolean;
+  allowCashOut: boolean;
+  displayOrder: number;
+}
+
 export default function AdminSportsPage() {
   const [events, setEvents] = useState<EventRow[]>([]);
   const [sports, setSports] = useState<Array<{ id: string; name: string }>>([]);
   const [comps, setComps] = useState<Array<{ id: string; name: string }>>([]);
+  const [marketConfigs, setMarketConfigs] = useState<MarketConfigRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
 
   const [sportId, setSportId] = useState('');
@@ -41,16 +55,35 @@ export default function AdminSportsPage() {
   const [settleStatus, setSettleStatus] = useState<'FINISHED' | 'CANCELLED' | 'POSTPONED' | 'ABANDONED'>('FINISHED');
 
   const load = async () => {
-    const [evts, sps, cms] = await Promise.all([
+    const [evts, sps, cms, mCfgs] = await Promise.all([
       adminFetch<EventRow[]>('/events'),
       adminFetch<Array<{ id: string; name: string }>>('/sports'),
       adminFetch<Array<{ id: string; name: string }>>('/competitions'),
+      adminFetch<MarketConfigRow[]>('/admin/market-configs').catch(() => []),
     ]);
     setEvents(evts);
     setSports(sps);
     setComps(cms);
+    setMarketConfigs(mCfgs);
     if (sps.length && !sportId) setSportId(sps[0].id);
     if (cms.length && !competitionId) setCompetitionId(cms[0].id);
+  };
+
+  const toggleMarketConfigFlag = async (
+    marketType: string,
+    field: 'isEnabled' | 'allowPreMatch' | 'allowLive' | 'allowBetBuilder' | 'allowCashOut',
+    currentValue: boolean,
+  ) => {
+    try {
+      await adminFetch(`/admin/market-configs/${encodeURIComponent(marketType)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ [field]: !currentValue }),
+      });
+      setMsg(`Updated ${marketType}: ${field} = ${String(!currentValue)}`);
+      await load();
+    } catch (err) {
+      setMsg(err instanceof AdminApiError ? err.message : 'Failed to update market template');
+    }
   };
 
   useEffect(() => {
@@ -291,6 +324,68 @@ export default function AdminSportsPage() {
             </div>
           </div>
         ))}
+      </div>
+
+      <div className="icz-card p-5 space-y-4">
+        <div>
+          <h2 className="text-lg font-extrabold text-white">Betting Markets &amp; Category Configuration</h2>
+          <p className="text-xs text-slate-300">
+            Enable, disable, and configure pre-match, in-play, Bet Builder, and cash-out availability across all sportsbook markets.
+          </p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-[#2D3F61] text-slate-400">
+                <th className="py-2 pr-3">Market</th>
+                <th className="py-2 px-3">Category</th>
+                <th className="py-2 px-3">Enabled</th>
+                <th className="py-2 px-3">Pre-Match</th>
+                <th className="py-2 px-3">Live</th>
+                <th className="py-2 px-3">Bet Builder</th>
+                <th className="py-2 px-3">Cash-Out</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#2D3F61]/60">
+              {marketConfigs.map((cfg) => (
+                <tr key={cfg.marketType} className="hover:bg-[#101C35]/50">
+                  <td className="py-2.5 pr-3">
+                    <div className="font-bold text-white">{cfg.label}</div>
+                    <div className="text-[10px] font-mono text-slate-400">{cfg.marketType}</div>
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <span className="rounded bg-[#101C35] border border-[#2D3F61] px-2 py-0.5 text-[10px] font-bold text-[#00E676]">
+                      {cfg.category}
+                    </span>
+                  </td>
+                  {(
+                    [
+                      'isEnabled',
+                      'allowPreMatch',
+                      'allowLive',
+                      'allowBetBuilder',
+                      'allowCashOut',
+                    ] as const
+                  ).map((flag) => (
+                    <td key={flag} className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => void toggleMarketConfigFlag(cfg.marketType, flag, cfg[flag])}
+                        className={`rounded-lg px-2.5 py-1 text-[10px] font-extrabold transition ${
+                          cfg[flag]
+                            ? 'bg-[#00E676]/20 text-[#00E676] border border-[#00E676]/40'
+                            : 'bg-slate-800 text-slate-400 border border-[#2D3F61]'
+                        }`}
+                      >
+                        {cfg[flag] ? 'ON' : 'OFF'}
+                      </button>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

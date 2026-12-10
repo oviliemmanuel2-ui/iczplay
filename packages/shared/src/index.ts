@@ -321,11 +321,54 @@ export function formatNGN(kobo: number | bigint, showDecimals = true): string {
   return formatMoney(kobo, 'NGN', showDecimals);
 }
 
+export type OddsFormat = 'DECIMAL' | 'FRACTIONAL' | 'AMERICAN';
+
+function gcd(a: number, b: number): number {
+  let x = Math.abs(Math.round(a));
+  let y = Math.abs(Math.round(b));
+  while (y !== 0) {
+    const t = y;
+    y = x % y;
+    x = t;
+  }
+  return x || 1;
+}
+
 /**
  * Odds are stored as integer scaled by 100 (e.g., 1.80 -> 180, 2.00 -> 200).
  */
 export function formatOdds(oddsScaled: number): string {
   return (oddsScaled / 100).toFixed(2);
+}
+
+export function formatOddsByFormat(oddsScaled: number, format: OddsFormat = 'DECIMAL'): string {
+  if (!Number.isFinite(oddsScaled) || oddsScaled <= 100) {
+    if (format === 'FRACTIONAL') return '1/100';
+    if (format === 'AMERICAN') return '-10000';
+    return '1.01';
+  }
+  if (format === 'DECIMAL') {
+    return (oddsScaled / 100).toFixed(2);
+  }
+  if (format === 'FRACTIONAL') {
+    const num = Math.round(oddsScaled - 100);
+    const den = 100;
+    const divisor = gcd(num, den);
+    return `${num / divisor}/${den / divisor}`;
+  }
+  // AMERICAN
+  if (oddsScaled >= 200) {
+    return `+${Math.round(oddsScaled - 100)}`;
+  }
+  const ml = Math.max(100, Math.round(10000 / Math.max(1, oddsScaled - 100)));
+  return `-${ml}`;
+}
+
+export function getDefaultOddsFormatForCountry(isoCode: string): OddsFormat {
+  const code = (isoCode || '').trim().toUpperCase();
+  if (code === 'US') return 'AMERICAN';
+  if (code === 'GB' || code === 'IE') return 'FRACTIONAL';
+  return 'DECIMAL';
 }
 
 /**
@@ -351,6 +394,94 @@ export function calculateCombinedOddsScaled(oddsScaledList: number[]): number {
  * Compute exact potential payout in minor currency units using BigInt (floor to nearest minor unit).
  * Example: stake 100_000 (1,000.00), odds [180, 200, 150] -> 540_000 (5,400.00).
  */
+export type SystemBetRule = 'DOUBLES' | 'TREBLES' | 'TRIXIE' | 'PATENT' | 'YANKEE';
+
+export function generateCombinations<T>(items: T[], k: number): T[][] {
+  if (k <= 0 || k > items.length) return [];
+  if (k === items.length) return [items.slice()];
+  if (k === 1) return items.map((item) => [item]);
+
+  const result: T[][] = [];
+  const walk = (start: number, current: T[]) => {
+    if (current.length === k) {
+      result.push(current.slice());
+      return;
+    }
+    for (let i = start; i <= items.length - (k - current.length); i++) {
+      current.push(items[i]);
+      walk(i + 1, current);
+      current.pop();
+    }
+  };
+  walk(0, []);
+  return result;
+}
+
+export function getSystemCombinationSizes(rule: SystemBetRule, selectionCount: number): number[] {
+  if (rule === 'DOUBLES') return selectionCount >= 2 ? [2] : [];
+  if (rule === 'TREBLES') return selectionCount >= 3 ? [3] : [];
+  if (rule === 'TRIXIE') return selectionCount === 3 ? [2, 3] : [];
+  if (rule === 'PATENT') return selectionCount === 3 ? [1, 2, 3] : [];
+  if (rule === 'YANKEE') return selectionCount === 4 ? [2, 3, 4] : [];
+  return [];
+}
+
+export function calculateSystemBetSummary(
+  oddsList: number[],
+  stakePerComboMinor: bigint,
+  rule: SystemBetRule,
+): {
+  combinationCount: number;
+  totalStakeMinor: bigint;
+  maxPotentialPayoutMinor: bigint;
+  comboOddsScaledList: number[];
+} {
+  const sizes = getSystemCombinationSizes(rule, oddsList.length);
+  const comboOddsScaledList: number[] = [];
+  let maxPotentialPayoutMinor = 0n;
+
+  for (const size of sizes) {
+    const combos = generateCombinations(oddsList, size);
+    for (const comboOdds of combos) {
+      comboOddsScaledList.push(calculateCombinedOddsScaled(comboOdds));
+      maxPotentialPayoutMinor += calculatePotentialPayoutKobo(stakePerComboMinor, comboOdds);
+    }
+  }
+
+  const combinationCount = comboOddsScaledList.length;
+  const totalStakeMinor = stakePerComboMinor * BigInt(combinationCount);
+
+  return {
+    combinationCount,
+    totalStakeMinor,
+    maxPotentialPayoutMinor,
+    comboOddsScaledList,
+  };
+}
+
+export function calculateCashOutOfferMinor(params: {
+  stakeMinor: bigint;
+  lockedCombinedOddsScaled: number;
+  currentLiveCombinedOddsScaled: number;
+  marginBps?: number;
+  maxPayoutMinor: bigint;
+}): bigint {
+  const marginBps = params.marginBps ?? 500; // 5% standard bookmaker cash-out margin
+  if (
+    params.stakeMinor <= 0n ||
+    params.lockedCombinedOddsScaled < 100 ||
+    params.currentLiveCombinedOddsScaled < 100
+  ) {
+    return 0n;
+  }
+  const num =
+    params.stakeMinor * BigInt(params.lockedCombinedOddsScaled) * BigInt(10000 - marginBps);
+  const den = BigInt(params.currentLiveCombinedOddsScaled) * 10000n;
+  const offer = num / den;
+  if (offer <= 0n) return 0n;
+  return offer > params.maxPayoutMinor ? params.maxPayoutMinor : offer;
+}
+
 export function calculatePotentialPayoutKobo(
   stakeKobo: number | bigint,
   oddsScaledList: number[],
@@ -732,6 +863,10 @@ export const INTERNATIONAL_SPORTS_CATALOG: SportCatalogDefinition[] = [
   { slug: 'badminton', name: 'Badminton', icon: '🏸', displayOrder: 14 },
   { slug: 'motorsport', name: 'Motorsport', icon: '🏎️', displayOrder: 15 },
   { slug: 'esports', name: 'Esports', icon: '🎮', displayOrder: 16, isEsports: true },
+  { slug: 'darts', name: 'Darts', icon: '🎯', displayOrder: 17 },
+  { slug: 'snooker', name: 'Snooker', icon: '🎱', displayOrder: 18 },
+  { slug: 'golf', name: 'Golf', icon: '⛳', displayOrder: 19 },
+  { slug: 'horse-racing', name: 'Horse Racing', icon: '🏇', displayOrder: 20 },
 ];
 
 // ==============================================================================
@@ -777,6 +912,40 @@ export enum SelectionStatus {
   VOID = 'VOID',
 }
 
+export type MarketCategory =
+  | 'MAIN'
+  | 'HANDICAP'
+  | 'TOTALS'
+  | 'HALF_TIME'
+  | 'CORNERS'
+  | 'CARDS'
+  | 'PLAYERS'
+  | 'SPECIALS';
+
+export const MARKET_CATEGORIES: Array<{ code: MarketCategory; label: string; displayOrder: number }> = [
+  { code: 'MAIN', label: 'Main Markets', displayOrder: 1 },
+  { code: 'TOTALS', label: 'Totals', displayOrder: 2 },
+  { code: 'HANDICAP', label: 'Handicap', displayOrder: 3 },
+  { code: 'HALF_TIME', label: 'Half-Time & Periods', displayOrder: 4 },
+  { code: 'CORNERS', label: 'Corners', displayOrder: 5 },
+  { code: 'CARDS', label: 'Cards', displayOrder: 6 },
+  { code: 'PLAYERS', label: 'Players', displayOrder: 7 },
+  { code: 'SPECIALS', label: 'Specials', displayOrder: 8 },
+];
+
+export interface MarketTemplateDefinition {
+  marketType: string;
+  label: string;
+  category: MarketCategory;
+  sportSlugs: string[];
+  isEnabled: boolean;
+  allowPreMatch: boolean;
+  allowLive: boolean;
+  allowBetBuilder: boolean;
+  allowCashOut: boolean;
+  displayOrder: number;
+}
+
 export enum MarketType {
   MATCH_WINNER_1X2 = '1X2',
   OVER_UNDER = 'OVER_UNDER',
@@ -784,21 +953,71 @@ export enum MarketType {
   DOUBLE_CHANCE = 'DOUBLE_CHANCE',
   CORRECT_SCORE = 'CORRECT_SCORE',
   HALF_TIME_RESULT = 'HALF_TIME_RESULT',
+  HT_RESULT = 'HT_RESULT',
   HT_FT = 'HT_FT',
+  QUARTER_RESULT = 'QUARTER_RESULT',
+  SET_WINNER = 'SET_WINNER',
+  TOTAL_GAMES = 'TOTAL_GAMES',
   DRAW_NO_BET = 'DRAW_NO_BET',
   ASIAN_HANDICAP = 'ASIAN_HANDICAP',
+  HANDICAP = 'HANDICAP',
+  POINT_SPREAD = 'POINT_SPREAD',
+  RUN_LINE = 'RUN_LINE',
+  PUCK_LINE = 'PUCK_LINE',
   TOTAL_CORNERS = 'TOTAL_CORNERS',
   TOTAL_CARDS = 'TOTAL_CARDS',
+  TEAM_TOTALS = 'TEAM_TOTALS',
   MONEYLINE = 'MONEYLINE',
-  POINT_SPREAD = 'POINT_SPREAD',
+  FIRST_TEAM_TO_SCORE = 'FIRST_TEAM_TO_SCORE',
+  LAST_TEAM_TO_SCORE = 'LAST_TEAM_TO_SCORE',
   PLAYER_PROPS = 'PLAYER_PROPS',
   OUTRIGHT_WINNER = 'OUTRIGHT_WINNER',
+  SPECIALS = 'SPECIALS',
+}
+
+export const DEFAULT_MARKET_TEMPLATES: MarketTemplateDefinition[] = [
+  { marketType: '1X2', label: 'Match Result (1X2)', category: 'MAIN', sportSlugs: ['football', 'rugby', 'handball', 'ice-hockey'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 1 },
+  { marketType: 'MONEYLINE', label: 'Match Winner', category: 'MAIN', sportSlugs: ['basketball', 'tennis', 'baseball', 'american-football', 'cricket', 'volleyball', 'boxing', 'mma', 'badminton', 'table-tennis', 'esports', 'darts', 'snooker', 'golf'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 2 },
+  { marketType: 'DOUBLE_CHANCE', label: 'Double Chance', category: 'MAIN', sportSlugs: ['football'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 3 },
+  { marketType: 'DRAW_NO_BET', label: 'Draw No Bet', category: 'MAIN', sportSlugs: ['football'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 4 },
+  { marketType: 'BTTS', label: 'Both Teams to Score', category: 'MAIN', sportSlugs: ['football'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 5 },
+  { marketType: 'OVER_UNDER', label: 'Over / Under Totals', category: 'TOTALS', sportSlugs: ['football', 'basketball', 'american-football', 'baseball', 'ice-hockey', 'tennis', 'rugby', 'volleyball'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 10 },
+  { marketType: 'TEAM_TOTALS', label: 'Team Totals', category: 'TOTALS', sportSlugs: ['football', 'basketball', 'american-football', 'ice-hockey'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 11 },
+  { marketType: 'TOTAL_GAMES', label: 'Total Games / Sets', category: 'TOTALS', sportSlugs: ['tennis', 'badminton', 'table-tennis', 'volleyball'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 12 },
+  { marketType: 'ASIAN_HANDICAP', label: 'Asian Handicap', category: 'HANDICAP', sportSlugs: ['football'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 20 },
+  { marketType: 'HANDICAP', label: 'Handicap / Point Spread', category: 'HANDICAP', sportSlugs: ['football', 'basketball', 'american-football', 'rugby', 'tennis'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 21 },
+  { marketType: 'POINT_SPREAD', label: 'Point Spread', category: 'HANDICAP', sportSlugs: ['basketball', 'american-football'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 22 },
+  { marketType: 'RUN_LINE', label: 'Run Line', category: 'HANDICAP', sportSlugs: ['baseball'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 23 },
+  { marketType: 'PUCK_LINE', label: 'Puck Line', category: 'HANDICAP', sportSlugs: ['ice-hockey'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 24 },
+  { marketType: 'HALF_TIME_RESULT', label: 'Half-Time Result', category: 'HALF_TIME', sportSlugs: ['football', 'basketball', 'rugby'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: false, displayOrder: 30 },
+  { marketType: 'HT_RESULT', label: '1st Half Result', category: 'HALF_TIME', sportSlugs: ['football', 'basketball', 'american-football'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: false, displayOrder: 31 },
+  { marketType: 'HT_FT', label: 'Half-Time / Full-Time', category: 'HALF_TIME', sportSlugs: ['football'], isEnabled: true, allowPreMatch: true, allowLive: false, allowBetBuilder: false, allowCashOut: false, displayOrder: 32 },
+  { marketType: 'QUARTER_RESULT', label: 'Quarter / Period Result', category: 'HALF_TIME', sportSlugs: ['basketball', 'american-football', 'ice-hockey'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: false, displayOrder: 33 },
+  { marketType: 'SET_WINNER', label: 'Set Winner', category: 'HALF_TIME', sportSlugs: ['tennis', 'volleyball', 'badminton', 'table-tennis'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: false, displayOrder: 34 },
+  { marketType: 'TOTAL_CORNERS', label: 'Total Corners', category: 'CORNERS', sportSlugs: ['football'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 40 },
+  { marketType: 'TOTAL_CARDS', label: 'Total Cards / Bookings', category: 'CARDS', sportSlugs: ['football'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: true, displayOrder: 50 },
+  { marketType: 'PLAYER_PROPS', label: 'Player Markets & Props', category: 'PLAYERS', sportSlugs: ['football', 'basketball', 'american-football', 'baseball', 'ice-hockey', 'tennis', 'cricket'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: false, displayOrder: 60 },
+  { marketType: 'CORRECT_SCORE', label: 'Correct Score', category: 'SPECIALS', sportSlugs: ['football', 'tennis', 'volleyball'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: false, allowCashOut: true, displayOrder: 70 },
+  { marketType: 'FIRST_TEAM_TO_SCORE', label: 'First Team to Score', category: 'SPECIALS', sportSlugs: ['football', 'ice-hockey', 'rugby'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: false, displayOrder: 71 },
+  { marketType: 'LAST_TEAM_TO_SCORE', label: 'Last Team to Score', category: 'SPECIALS', sportSlugs: ['football'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: true, allowCashOut: false, displayOrder: 72 },
+  { marketType: 'OUTRIGHT_WINNER', label: 'Tournament / Race Outright Winner', category: 'SPECIALS', sportSlugs: ['football', 'basketball', 'tennis', 'golf', 'horse-racing', 'motorsport', 'snooker', 'darts', 'esports', 'mma', 'boxing'], isEnabled: true, allowPreMatch: true, allowLive: false, allowBetBuilder: false, allowCashOut: true, displayOrder: 73 },
+  { marketType: 'SPECIALS', label: 'Match Specials', category: 'SPECIALS', sportSlugs: ['football', 'basketball', 'american-football', 'cricket', 'boxing', 'mma', 'esports'], isEnabled: true, allowPreMatch: true, allowLive: true, allowBetBuilder: false, allowCashOut: false, displayOrder: 74 },
+];
+
+const MARKET_CATEGORY_MAP = new Map<string, MarketCategory>(
+  DEFAULT_MARKET_TEMPLATES.map((t) => [t.marketType, t.category]),
+);
+
+export function getMarketCategory(marketType: string): MarketCategory {
+  return MARKET_CATEGORY_MAP.get(marketType) ?? 'SPECIALS';
 }
 
 export enum BetType {
   SINGLE = 'SINGLE',
   MULTIPLE = 'MULTIPLE',
   ACCUMULATOR = 'ACCUMULATOR',
+  SYSTEM = 'SYSTEM',
+  BET_BUILDER = 'BET_BUILDER',
 }
 
 export enum BetStatus {
@@ -807,6 +1026,7 @@ export enum BetStatus {
   WON = 'WON',
   LOST = 'LOST',
   VOID = 'VOID',
+  CASHED_OUT = 'CASHED_OUT',
   CANCELLED = 'CANCELLED',
   SETTLED = 'SETTLED',
   REQUIRES_REVIEW = 'REQUIRES_REVIEW',
@@ -819,6 +1039,7 @@ export enum TransactionType {
   BET_WIN = 'BET_WIN',
   BET_LOSS = 'BET_LOSS',
   BET_VOID_REFUND = 'BET_VOID_REFUND',
+  BET_CASHOUT = 'BET_CASHOUT',
   SETTLEMENT_ADJUSTMENT = 'SETTLEMENT_ADJUSTMENT',
   WITHDRAWAL_RESERVE = 'WITHDRAWAL_RESERVE',
   WITHDRAWAL_FINALIZE = 'WITHDRAWAL_FINALIZE',

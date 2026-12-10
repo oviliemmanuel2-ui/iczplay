@@ -1,5 +1,6 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { MARKET_CATEGORIES } from '@iczplay/shared';
 import { SportsService } from './sports.service';
 import { SportsSyncService } from './sports-sync.service';
 
@@ -91,6 +92,15 @@ export class SportsController {
   @Get('events/:id')
   getEvent(@Param('id') id: string) {
     return this.sportsService.getEventById(id);
+  }
+
+  @Get('markets/catalog')
+  async getMarketCatalog() {
+    const templates = await this.sportsService.listMarketConfigs();
+    return {
+      categories: MARKET_CATEGORIES,
+      templates,
+    };
   }
 
   @Get('markets/:eventId')

@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { calculateCombinedOddsScaled, calculatePotentialPayoutKobo } from '@iczplay/shared';
+import {
+  calculateCombinedOddsScaled,
+  calculatePotentialPayoutKobo,
+  calculateSystemBetSummary,
+  SystemBetRule,
+} from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { isDatabaseUnavailableError } from '../common/prisma-exception.filter';
 import { LiveSnapshotEvent, SportsSyncService } from '../sports/sports-sync.service';
@@ -54,10 +59,10 @@ export class BetslipService {
 
     await this.prisma.betSlipItem.deleteMany({ where: { betSlipId: slip.id } });
 
-    const seenEvents = new Set<string>();
+    const seenMarkets = new Set<string>();
     for (const item of dto.items) {
-      if (seenEvents.has(item.eventId)) continue;
-      seenEvents.add(item.eventId);
+      if (seenMarkets.has(item.marketId)) continue;
+      seenMarkets.add(item.marketId);
       const sel = await this.prisma.selection.findUnique({ where: { id: item.selectionId } });
       if (!sel) continue;
       await this.prisma.betSlipItem.create({
@@ -119,14 +124,47 @@ export class BetslipService {
   async validateSelections(
     items: Array<{ eventId: string; marketId: string; selectionId: string; expectedOddsScaled?: number }>,
     stakeKobo: number,
+    options?: {
+      betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR' | 'SYSTEM' | 'BET_BUILDER';
+      systemRule?: SystemBetRule;
+    },
   ) {
     const issues: string[] = [];
     const oddsChanges: Array<{ selectionId: string; previous: number; current: number }> = [];
     const freshOdds: number[] = [];
 
     const uniqueEvents = new Set(items.map((i) => i.eventId));
-    if (uniqueEvents.size !== items.length) {
-      issues.push('Multiple selections from the same match cannot be combined in one accumulator');
+    const uniqueMarkets = new Set(items.map((i) => i.marketId));
+    const betType = options?.betType;
+
+    if (betType === 'BET_BUILDER') {
+      if (items.length < 2) {
+        issues.push('Bet Builder requires at least 2 selections from the same match');
+      }
+      if (uniqueEvents.size !== 1) {
+        issues.push('Bet Builder selections must come from the same match');
+      }
+      if (uniqueMarkets.size !== items.length) {
+        issues.push('Bet Builder cannot combine multiple selections from the same market');
+      }
+    } else {
+      if (uniqueEvents.size !== items.length) {
+        issues.push('Multiple selections from the same match cannot be combined outside Bet Builder');
+      }
+      if (betType === 'SYSTEM') {
+        const rule = options?.systemRule;
+        if (!rule) {
+          issues.push('Select a System bet rule (Doubles, Trixie, Patent, Trebles, or Yankee)');
+        } else if ((rule === 'TRIXIE' || rule === 'PATENT') && items.length !== 3) {
+          issues.push(`${rule} requires exactly 3 selections`);
+        } else if (rule === 'YANKEE' && items.length !== 4) {
+          issues.push('YANKEE requires exactly 4 selections');
+        } else if (rule === 'DOUBLES' && items.length < 3) {
+          issues.push('DOUBLES requires at least 3 selections');
+        } else if (rule === 'TREBLES' && items.length < 4) {
+          issues.push('TREBLES requires at least 4 selections');
+        }
+      }
     }
 
     try {
@@ -195,11 +233,37 @@ export class BetslipService {
       }
     }
 
-    const combinedOddsScaled = freshOdds.length > 0 ? calculateCombinedOddsScaled(freshOdds) : 100;
-    const potentialPayoutKobo =
+    let combinedOddsScaled = freshOdds.length > 0 ? calculateCombinedOddsScaled(freshOdds) : 100;
+    let potentialPayoutKobo =
       freshOdds.length > 0 && stakeKobo > 0
         ? Number(calculatePotentialPayoutKobo(BigInt(Math.round(stakeKobo)), freshOdds))
         : 0;
+    let systemSummary:
+      | {
+          systemRule: SystemBetRule;
+          combinationCount: number;
+          totalStakeKobo: number;
+          maxPotentialPayoutKobo: number;
+        }
+      | undefined;
+
+    if (betType === 'SYSTEM' && options?.systemRule && freshOdds.length >= 3) {
+      const perCombo = BigInt(Math.max(0, Math.round(stakeKobo)));
+      const summary = calculateSystemBetSummary(freshOdds, perCombo, options.systemRule);
+      if (summary.combinationCount > 0) {
+        potentialPayoutKobo = Number(summary.maxPotentialPayoutMinor);
+        combinedOddsScaled =
+          summary.totalStakeMinor > 0n
+            ? Math.max(100, Number((summary.maxPotentialPayoutMinor * 100n) / summary.totalStakeMinor))
+            : 100;
+        systemSummary = {
+          systemRule: options.systemRule,
+          combinationCount: summary.combinationCount,
+          totalStakeKobo: Number(summary.totalStakeMinor),
+          maxPotentialPayoutKobo: Number(summary.maxPotentialPayoutMinor),
+        };
+      }
+    }
 
     return {
       valid: issues.length === 0 && freshOdds.length > 0,
@@ -208,6 +272,7 @@ export class BetslipService {
       oddsChanges,
       combinedOddsScaled,
       potentialPayoutKobo,
+      ...(systemSummary ? { systemSummary } : {}),
     };
   }
 }

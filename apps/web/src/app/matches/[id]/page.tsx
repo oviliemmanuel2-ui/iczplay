@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Radio, Clock, Lock } from 'lucide-react';
+import { ArrowLeft, Radio, Clock, Lock, Layers } from 'lucide-react';
+import { MARKET_CATEGORIES, getMarketCategory } from '@iczplay/shared';
 import { fetchEventDetail, SportEvent } from '@/services/sports';
 import { useSocket } from '@/contexts/SocketContext';
 import { useLocale } from '@/contexts/LocaleContext';
@@ -16,6 +17,8 @@ export default function MatchDetailPage() {
   const { socket, latestScores, marketStatuses } = useSocket();
   const { formatMatchTime } = useLocale();
   const [event, setEvent] = useState<SportEvent | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [betBuilderActive, setBetBuilderActive] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -46,6 +49,30 @@ export default function MatchDetailPage() {
     }, 20000);
     return () => clearInterval(poll);
   }, [eventId, status]);
+
+  const categorizedMarkets = useMemo(() => {
+    if (!event) return [];
+    return event.markets.map((m) => ({
+      ...m,
+      resolvedCategory: m.category || getMarketCategory(m.type),
+    }));
+  }, [event]);
+
+  const availableCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const m of categorizedMarkets) {
+      counts.set(m.resolvedCategory, (counts.get(m.resolvedCategory) || 0) + 1);
+    }
+    return MARKET_CATEGORIES.filter((cat) => (counts.get(cat.code) || 0) > 0).map((cat) => ({
+      ...cat,
+      count: counts.get(cat.code) || 0,
+    }));
+  }, [categorizedMarkets]);
+
+  const visibleMarkets = useMemo(() => {
+    if (selectedCategory === 'ALL') return categorizedMarkets;
+    return categorizedMarkets.filter((m) => m.resolvedCategory === selectedCategory);
+  }, [categorizedMarkets, selectedCategory]);
 
   const homeScore = liveScore ? liveScore.homeScore : event?.homeScore ?? 0;
   const awayScore = liveScore ? liveScore.awayScore : event?.awayScore ?? 0;
@@ -152,40 +179,104 @@ export default function MatchDetailPage() {
                 )}
             </div>
 
-            <div className="space-y-4">
-              {event.markets.map((market) => {
-                const mStatus = marketStatuses[market.id] || market.status;
-                return (
-                  <div key={market.id} className="icz-card p-4 sm:p-5">
-                    <div className="flex items-center justify-between mb-3.5 pb-2 border-b border-[#2D3F61]/80">
-                      <h3 className="text-sm font-extrabold text-white">{market.name}</h3>
-                      {mStatus !== 'OPEN' && (
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-[#101C35] border border-[#FFB020]/40 px-2.5 py-0.5 text-[11px] font-bold text-[#FFB020]">
-                          <Lock className="h-3 w-3" /> {mStatus}
-                        </span>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                      {market.selections.map((sel) => (
-                        <OddsButton
-                          key={sel.id}
-                          eventId={event.id}
-                          eventName={`${event.homeTeam.name} vs ${event.awayTeam.name}`}
-                          marketId={market.id}
-                          marketName={market.name}
-                          marketStatus={mStatus}
-                          selectionId={sel.id}
-                          label={sel.name}
-                          selectionName={sel.name}
-                          oddsScaled={sel.oddsScaled}
-                          selectionStatus={sel.status}
-                        />
-                      ))}
-                    </div>
+            {event.markets.length > 0 ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCategory('ALL')}
+                      className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold border transition ${
+                        selectedCategory === 'ALL'
+                          ? 'border-[#00E676] bg-[#00E676] text-[#101C35]'
+                          : 'border-[#2D3F61] bg-[#1E2B43] text-slate-200 hover:text-white'
+                      }`}
+                    >
+                      All Markets ({categorizedMarkets.length})
+                    </button>
+                    {availableCategories.map((cat) => (
+                      <button
+                        key={cat.code}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat.code)}
+                        className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold border transition ${
+                          selectedCategory === cat.code
+                            ? 'border-[#00E676] bg-[#00E676] text-[#101C35]'
+                            : 'border-[#2D3F61] bg-[#1E2B43] text-slate-200 hover:text-white'
+                        }`}
+                      >
+                        {cat.label} ({cat.count})
+                      </button>
+                    ))}
                   </div>
-                );
-              })}
-            </div>
+
+                  {event.markets.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setBetBuilderActive((v) => !v)}
+                      className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                        betBuilderActive
+                          ? 'border-[#FFB020] bg-[#FFB020] text-[#101C35]'
+                          : 'border-[#FFB020]/50 bg-[#1E2B43] text-[#FFB020] hover:bg-[#273856]'
+                      }`}
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      {betBuilderActive ? 'Bet Builder: ON' : 'Build Bet'}
+                    </button>
+                  )}
+                </div>
+
+                {betBuilderActive && (
+                  <div className="rounded-xl border border-[#FFB020]/40 bg-[#FFB020]/10 px-3.5 py-2 text-xs text-amber-100">
+                    <strong className="text-[#FFB020]">Bet Builder Mode Active:</strong> Combine picks from
+                    distinct markets on this match into one single-game ticket.
+                  </div>
+                )}
+
+                {visibleMarkets.map((market) => {
+                  const mStatus = marketStatuses[market.id] || market.status;
+                  return (
+                    <div key={market.id} className="icz-card p-4 sm:p-5">
+                      <div className="flex items-center justify-between mb-3.5 pb-2 border-b border-[#2D3F61]/80">
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm font-extrabold text-white">{market.name}</h3>
+                          <span className="rounded-md bg-[#101C35] border border-[#2D3F61] px-2 py-0.5 text-[10px] font-semibold text-slate-300">
+                            {market.resolvedCategory}
+                          </span>
+                        </div>
+                        {mStatus !== 'OPEN' && (
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-[#101C35] border border-[#FFB020]/40 px-2.5 py-0.5 text-[11px] font-bold text-[#FFB020]">
+                            <Lock className="h-3 w-3" /> {mStatus}
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        {market.selections.map((sel) => (
+                          <OddsButton
+                            key={sel.id}
+                            eventId={event.id}
+                            eventName={`${event.homeTeam.name} vs ${event.awayTeam.name}`}
+                            marketId={market.id}
+                            marketName={market.name}
+                            marketStatus={mStatus}
+                            selectionId={sel.id}
+                            label={sel.name}
+                            selectionName={sel.name}
+                            oddsScaled={sel.oddsScaled}
+                            selectionStatus={sel.status}
+                            allowSameEvent={betBuilderActive}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="icz-card p-6 text-center text-xs text-slate-300">
+                No betting markets are currently published by the odds provider for this event.
+              </div>
+            )}
           </>
         )}
       </div>

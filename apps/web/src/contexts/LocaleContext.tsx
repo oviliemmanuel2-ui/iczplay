@@ -5,7 +5,10 @@ import {
   CurrencyConfig,
   DEFAULT_INTERNATIONAL_COUNTRIES,
   formatMoney,
+  formatOddsByFormat,
   getCurrencyConfig,
+  getDefaultOddsFormatForCountry,
+  OddsFormat,
   SUPPORTED_CURRENCIES,
 } from '@iczplay/shared';
 import {
@@ -24,12 +27,15 @@ interface LocaleContextValue {
   currencyConfig: CurrencyConfig;
   timezone: string;
   language: string;
+  oddsFormat: OddsFormat;
   isJurisdictionRestricted: boolean;
   setCountry: (isoCode: string) => void;
   setCurrency: (code: string) => void;
   setTimezone: (tz: string) => void;
+  setOddsFormat: (fmt: OddsFormat) => void;
   formatAmount: (minorUnits: number | bigint, overrideCurrency?: string, showDecimals?: boolean) => string;
   formatMatchTime: (isoDate: string) => string;
+  formatOddsDisplay: (oddsScaled: number) => string;
 }
 
 const STORAGE_KEY = 'iczplay_locale_v1';
@@ -50,12 +56,15 @@ const LocaleContext = createContext<LocaleContextValue>({
   currencyConfig: getCurrencyConfig('USD'),
   timezone: 'UTC',
   language: 'en',
+  oddsFormat: 'DECIMAL',
   isJurisdictionRestricted: false,
   setCountry: () => {},
   setCurrency: () => {},
   setTimezone: () => {},
+  setOddsFormat: () => {},
   formatAmount: (minor, cur) => formatMoney(minor, cur || 'USD'),
   formatMatchTime: (iso) => new Date(iso).toLocaleString(),
+  formatOddsDisplay: (odds) => formatOddsByFormat(odds, 'DECIMAL'),
 });
 
 export function LocaleProvider({ children }: { children: React.ReactNode }) {
@@ -66,6 +75,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
   const [currency, setCurrencyState] = useState<string>('USD');
   const [timezone, setTimezoneState] = useState<string>('UTC');
   const [language, setLanguageState] = useState<string>('en');
+  const [oddsFormat, setOddsFormatState] = useState<OddsFormat>('DECIMAL');
 
   useEffect(() => {
     try {
@@ -79,11 +89,13 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
           currency?: string;
           timezone?: string;
           language?: string;
+          oddsFormat?: OddsFormat;
         };
         if (parsed.country) setSelectedCountryState(parsed.country);
         if (parsed.currency) setCurrencyState(parsed.currency);
         if (parsed.timezone) setTimezoneState(parsed.timezone);
         if (parsed.language) setLanguageState(parsed.language);
+        if (parsed.oddsFormat) setOddsFormatState(parsed.oddsFormat);
       }
     } catch {
       // ignore storage errors
@@ -97,6 +109,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
           setSelectedCountryState(cfg.detectedCountry.isoCode);
           setCurrencyState(cfg.detectedCountry.defaultCurrency);
           setLanguageState(cfg.detectedCountry.defaultLanguage || 'en');
+          setOddsFormatState(getDefaultOddsFormatForCountry(cfg.detectedCountry.isoCode));
         }
       })
       .catch(() => {});
@@ -116,7 +129,13 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
   }, [user]);
 
   const persist = useCallback(
-    (next: { country: string; currency: string; timezone: string; language: string }) => {
+    (next: {
+      country: string;
+      currency: string;
+      timezone: string;
+      language: string;
+      oddsFormat: OddsFormat;
+    }) => {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       } catch {
@@ -133,11 +152,19 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
       const nextCurrency = match?.defaultCurrency || currency;
       const nextTz = match?.defaultTimezone || timezone;
       const nextLang = match?.defaultLanguage || language;
+      const nextOddsFormat = getDefaultOddsFormatForCountry(code);
       setSelectedCountryState(code);
       setCurrencyState(nextCurrency);
       setTimezoneState(nextTz);
       setLanguageState(nextLang);
-      persist({ country: code, currency: nextCurrency, timezone: nextTz, language: nextLang });
+      setOddsFormatState(nextOddsFormat);
+      persist({
+        country: code,
+        currency: nextCurrency,
+        timezone: nextTz,
+        language: nextLang,
+        oddsFormat: nextOddsFormat,
+      });
     },
     [countries, currency, timezone, language, persist],
   );
@@ -146,17 +173,25 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     (code: string) => {
       const next = code.trim().toUpperCase();
       setCurrencyState(next);
-      persist({ country: selectedCountry, currency: next, timezone, language });
+      persist({ country: selectedCountry, currency: next, timezone, language, oddsFormat });
     },
-    [selectedCountry, timezone, language, persist],
+    [selectedCountry, timezone, language, oddsFormat, persist],
   );
 
   const setTimezone = useCallback(
     (tz: string) => {
       setTimezoneState(tz);
-      persist({ country: selectedCountry, currency, timezone: tz, language });
+      persist({ country: selectedCountry, currency, timezone: tz, language, oddsFormat });
     },
-    [selectedCountry, currency, language, persist],
+    [selectedCountry, currency, language, oddsFormat, persist],
+  );
+
+  const setOddsFormat = useCallback(
+    (fmt: OddsFormat) => {
+      setOddsFormatState(fmt);
+      persist({ country: selectedCountry, currency, timezone, language, oddsFormat: fmt });
+    },
+    [selectedCountry, currency, timezone, language, persist],
   );
 
   const countryInfo = useMemo(
@@ -196,6 +231,11 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     [currencyConfig.locale, timezone],
   );
 
+  const formatOddsDisplay = useCallback(
+    (oddsScaled: number) => formatOddsByFormat(oddsScaled, oddsFormat),
+    [oddsFormat],
+  );
+
   return (
     <LocaleContext.Provider
       value={{
@@ -207,12 +247,15 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
         currencyConfig,
         timezone,
         language,
+        oddsFormat,
         isJurisdictionRestricted: !countryInfo.allowed,
         setCountry,
         setCurrency,
         setTimezone,
+        setOddsFormat,
         formatAmount,
         formatMatchTime,
+        formatOddsDisplay,
       }}
     >
       {children}

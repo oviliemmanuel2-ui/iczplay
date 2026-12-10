@@ -2,8 +2,8 @@
 
 import React, { useEffect, useState } from 'react';
 import { Lock, TrendingDown, TrendingUp } from 'lucide-react';
-import { formatOdds } from '@iczplay/shared';
 import { useBetSlip } from '@/contexts/BetSlipContext';
+import { useLocale } from '@/contexts/LocaleContext';
 import { useSocket } from '@/contexts/SocketContext';
 
 interface OddsButtonProps {
@@ -17,10 +17,12 @@ interface OddsButtonProps {
   selectionName: string;
   oddsScaled: number;
   selectionStatus: string;
+  allowSameEvent?: boolean;
 }
 
 export function OddsButton(props: OddsButtonProps) {
   const { toggleSelection, hasSelection } = useBetSlip();
+  const { formatOddsDisplay } = useLocale();
   const { latestOdds, marketStatuses } = useSocket();
   const [pulse, setPulse] = useState<'up' | 'down' | null>(null);
 
@@ -39,15 +41,18 @@ export function OddsButton(props: OddsButtonProps) {
 
   const handleClick = () => {
     if (suspended) return;
-    toggleSelection({
-      eventId: props.eventId,
-      marketId: props.marketId,
-      selectionId: props.selectionId,
-      eventName: props.eventName,
-      marketName: props.marketName,
-      selectionName: props.selectionName,
-      oddsScaled: currentOdds,
-    });
+    toggleSelection(
+      {
+        eventId: props.eventId,
+        marketId: props.marketId,
+        selectionId: props.selectionId,
+        eventName: props.eventName,
+        marketName: props.marketName,
+        selectionName: props.selectionName,
+        oddsScaled: currentOdds,
+      },
+      { allowSameEvent: props.allowSameEvent },
+    );
   };
 
   return (
@@ -76,7 +81,7 @@ export function OddsButton(props: OddsButtonProps) {
         <Lock className="h-3.5 w-3.5 mt-1 text-slate-500" />
       ) : (
         <span className="mt-0.5 flex items-center gap-0.5 text-sm font-extrabold tabular-nums">
-          {formatOdds(currentOdds)}
+          {formatOddsDisplay(currentOdds)}
           {pulse === 'up' && (
             <TrendingUp className={`h-3 w-3 ${selected ? 'text-[#101C35]' : 'text-[#00E676]'}`} />
           )}

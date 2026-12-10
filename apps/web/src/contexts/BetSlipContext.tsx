@@ -27,10 +27,11 @@ interface BetSlipContextValue {
   stakeKobo: number;
   combinedOddsScaled: number;
   potentialPayoutKobo: number;
+  isBetBuilder: boolean;
   isMobileOpen: boolean;
   setMobileOpen: (open: boolean) => void;
   setStakeNaira: (amount: number) => void;
-  toggleSelection: (sel: SlipSelection) => void;
+  toggleSelection: (sel: SlipSelection, opts?: { allowSameEvent?: boolean }) => void;
   removeSelection: (selectionId: string) => void;
   updateSelectionOdds: (updates: Record<string, number>) => void;
   clearSlip: () => void;
@@ -45,6 +46,7 @@ const BetSlipContext = createContext<BetSlipContextValue>({
   stakeKobo: 100000,
   combinedOddsScaled: 100,
   potentialPayoutKobo: 0,
+  isBetBuilder: false,
   isMobileOpen: false,
   setMobileOpen: () => {},
   setStakeNaira: () => {},
@@ -117,17 +119,24 @@ export function BetSlipProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [user, liveItems, stakeKobo]);
 
-  const toggleSelection = useCallback((sel: SlipSelection) => {
-    setItems((prev) => {
-      const existsSame = prev.some((i) => i.selectionId === sel.selectionId);
-      if (existsSame) {
-        return prev.filter((i) => i.selectionId !== sel.selectionId);
-      }
-      // Replace any existing selection from the same match
-      const withoutSameEvent = prev.filter((i) => i.eventId !== sel.eventId);
-      return [...withoutSameEvent, sel];
-    });
-  }, []);
+  const toggleSelection = useCallback(
+    (sel: SlipSelection, opts?: { allowSameEvent?: boolean }) => {
+      setItems((prev) => {
+        const existsSame = prev.some((i) => i.selectionId === sel.selectionId);
+        if (existsSame) {
+          return prev.filter((i) => i.selectionId !== sel.selectionId);
+        }
+        if (opts?.allowSameEvent) {
+          const withoutSameMarket = prev.filter((i) => i.marketId !== sel.marketId);
+          return [...withoutSameMarket, sel];
+        }
+        // Standard sportsbook mode: one pick per match unless Bet Builder is active
+        const withoutSameEvent = prev.filter((i) => i.eventId !== sel.eventId);
+        return [...withoutSameEvent, sel];
+      });
+    },
+    [],
+  );
 
   const removeSelection = useCallback((selectionId: string) => {
     setItems((prev) => prev.filter((i) => i.selectionId !== selectionId));
@@ -172,6 +181,11 @@ export function BetSlipProvider({ children }: { children: React.ReactNode }) {
     [liveItems, stakeKobo],
   );
 
+  const isBetBuilder = useMemo(
+    () => liveItems.length >= 2 && new Set(liveItems.map((i) => i.eventId)).size === 1,
+    [liveItems],
+  );
+
   return (
     <BetSlipContext.Provider
       value={{
@@ -180,6 +194,7 @@ export function BetSlipProvider({ children }: { children: React.ReactNode }) {
         stakeKobo,
         combinedOddsScaled,
         potentialPayoutKobo,
+        isBetBuilder,
         isMobileOpen,
         setMobileOpen,
         setStakeNaira,

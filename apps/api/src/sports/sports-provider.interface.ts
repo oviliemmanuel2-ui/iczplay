@@ -15,6 +15,7 @@ export interface NormalizedSelection {
 
 export interface NormalizedMarket {
   type: string;
+  category?: string;
   name: string;
   line?: string | null;
   isMain: boolean;

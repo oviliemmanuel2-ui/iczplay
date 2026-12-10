@@ -1,5 +1,10 @@
 import { Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { INTERNATIONAL_SPORTS_CATALOG } from '@iczplay/shared';
+import {
+  DEFAULT_MARKET_TEMPLATES,
+  INTERNATIONAL_SPORTS_CATALOG,
+  MarketTemplateDefinition,
+  getMarketCategory,
+} from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { CacheService } from '../common/cache.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -28,6 +33,67 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
         message: err instanceof Error ? err.message : String(err),
       };
     }
+  }
+
+  async listMarketConfigs(): Promise<MarketTemplateDefinition[]> {
+    const cached = this.cache.get<MarketTemplateDefinition[]>('market-configs:all');
+    if (cached) return cached;
+
+    try {
+      const rows = await this.prisma.marketTemplateConfig.findMany({
+        orderBy: [{ displayOrder: 'asc' }, { marketType: 'asc' }],
+      });
+      if (rows.length > 0) {
+        const mapped: MarketTemplateDefinition[] = rows.map((r) => {
+          let sportSlugs: string[] = [];
+          try {
+            const parsed = JSON.parse(r.sportSlugsJson) as unknown;
+            if (Array.isArray(parsed)) sportSlugs = parsed.map(String);
+          } catch {
+            sportSlugs = [];
+          }
+          return {
+            marketType: r.marketType,
+            label: r.label,
+            category: r.category as MarketTemplateDefinition['category'],
+            sportSlugs,
+            isEnabled: r.isEnabled,
+            allowPreMatch: r.allowPreMatch,
+            allowLive: r.allowLive,
+            allowBetBuilder: r.allowBetBuilder,
+            allowCashOut: r.allowCashOut,
+            displayOrder: r.displayOrder,
+          };
+        });
+        this.cache.set('market-configs:all', mapped, 30000);
+        return mapped;
+      }
+    } catch (err) {
+      if (!isDatabaseUnavailableError(err)) throw err;
+    }
+
+    return DEFAULT_MARKET_TEMPLATES;
+  }
+
+  private async filterMarketsByConfig<
+    T extends { type: string; category?: string | null },
+  >(markets: T[], eventStatus: string): Promise<Array<T & { category: string }>> {
+    const configs = await this.listMarketConfigs();
+    const cfgMap = new Map(configs.map((c) => [c.marketType, c]));
+
+    return markets
+      .filter((m) => {
+        const cfg = cfgMap.get(m.type);
+        if (!cfg) return true;
+        if (!cfg.isEnabled) return false;
+        if (eventStatus === 'LIVE' && !cfg.allowLive) return false;
+        if (eventStatus === 'UPCOMING' && !cfg.allowPreMatch) return false;
+        return true;
+      })
+      .map((m) => ({
+        ...m,
+        category: m.category || cfgMap.get(m.type)?.category || getMarketCategory(m.type),
+      }));
   }
 
   onModuleInit() {
@@ -385,12 +451,17 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
         void this.sportsSync.ensureFreshDbSync(query.sport);
       }
 
-      // Place LIVE events first cleanly without changing underlying SQL order for same status
-      const ordered = [
+      const rawOrdered = [
         ...events.filter((e) => e.status === 'LIVE'),
         ...events.filter((e) => e.status === 'UPCOMING'),
         ...events.filter((e) => e.status !== 'LIVE' && e.status !== 'UPCOMING'),
       ];
+      const ordered = await Promise.all(
+        rawOrdered.map(async (evt) => ({
+          ...evt,
+          markets: await this.filterMarketsByConfig(evt.markets, evt.status),
+        })),
+      );
 
       this.cache.set(cacheKey, ordered, 5000);
       return ordered;
@@ -492,7 +563,17 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
         .filter((e) => e.status !== 'LIVE' && e.status !== 'UPCOMING')
         .sort(query.timeframe === 'completed' ? byTimeDesc : byTimeAsc);
 
-      const ordered = [...liveList, ...upcomingList, ...finishedList].slice(0, 100);
+      const sliced = [...liveList, ...upcomingList, ...finishedList].slice(0, 100);
+      const ordered = await Promise.all(
+        sliced.map(async (evt) => {
+          const filteredMarkets = await this.filterMarketsByConfig(evt.markets, evt.status);
+          return {
+            ...evt,
+            markets: filteredMarkets,
+            _count: { markets: filteredMarkets.length },
+          };
+        }),
+      );
       this.cache.set(cacheKey, ordered, 15000);
       return ordered;
     }
@@ -514,26 +595,39 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
         },
       });
       if (!event) throw new NotFoundException('Event not found');
-      return event;
+      return {
+        ...event,
+        markets: await this.filterMarketsByConfig(event.markets, event.status),
+      };
     } catch (err) {
       if (!isDatabaseUnavailableError(err)) throw err;
       const evt = await this.sportsSync.findLiveSnapshotEventById(id);
       if (!evt) throw new NotFoundException('Event not found');
-      return evt;
+      const filteredMarkets = await this.filterMarketsByConfig(evt.markets, evt.status);
+      return {
+        ...evt,
+        markets: filteredMarkets,
+        _count: { markets: filteredMarkets.length },
+      };
     }
   }
 
   async getMarketsForEvent(eventId: string) {
     try {
-      return await this.prisma.market.findMany({
+      const ev = await this.prisma.event.findUnique({
+        where: { id: eventId },
+        select: { status: true },
+      });
+      const markets = await this.prisma.market.findMany({
         where: { eventId },
         include: { selections: true },
         orderBy: [{ isMain: 'desc' }, { type: 'asc' }],
       });
+      return this.filterMarketsByConfig(markets, ev?.status || 'UPCOMING');
     } catch (err) {
       if (!isDatabaseUnavailableError(err)) throw err;
       const evt = await this.sportsSync.findLiveSnapshotEventById(eventId);
-      return evt ? evt.markets : [];
+      return evt ? this.filterMarketsByConfig(evt.markets, evt.status) : [];
     }
   }
 
