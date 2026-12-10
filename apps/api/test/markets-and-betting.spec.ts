@@ -14,11 +14,11 @@ import { evaluateSelectionOutcome } from '../src/settlements/settlement-evaluato
 import type { LiveSnapshotEvent, SportsSyncService } from '../src/sports/sports-sync.service';
 
 describe('ICZPLAY Complete International Markets, Odds Formats, Bet Builder, System Bets & Settlement', () => {
-  test('Supports 20 international sports including Darts, Snooker, Golf & Horse Racing and all 8 market categories', () => {
+  test('Supports 33 international sports including Esports titles and all 9 market categories', () => {
     const slugs = INTERNATIONAL_SPORTS_CATALOG.map((s) => s.slug);
-    expect(slugs.length).toBeGreaterThanOrEqual(20);
+    expect(slugs.length).toBeGreaterThanOrEqual(33);
     expect(slugs).toEqual(
-      expect.arrayContaining(['darts', 'snooker', 'golf', 'horse-racing', 'esports', 'football']),
+      expect.arrayContaining(['darts', 'snooker', 'golf', 'horse-racing', 'esports', 'football', 'formula-1', 'futsal']),
     );
 
     const catCodes = MARKET_CATEGORIES.map((c) => c.code);
@@ -30,6 +30,7 @@ describe('ICZPLAY Complete International Markets, Odds Formats, Bet Builder, Sys
       'CORNERS',
       'CARDS',
       'PLAYERS',
+      'OUTRIGHTS',
       'SPECIALS',
     ]);
 
@@ -40,8 +41,9 @@ describe('ICZPLAY Complete International Markets, Odds Formats, Bet Builder, Sys
     expect(getMarketCategory('TOTAL_CORNERS')).toBe('CORNERS');
     expect(getMarketCategory('TOTAL_CARDS')).toBe('CARDS');
     expect(getMarketCategory('PLAYER_PROPS')).toBe('PLAYERS');
+    expect(getMarketCategory('OUTRIGHT_WINNER')).toBe('OUTRIGHTS');
     expect(getMarketCategory('CORRECT_SCORE')).toBe('SPECIALS');
-    expect(DEFAULT_MARKET_TEMPLATES.length).toBeGreaterThanOrEqual(25);
+    expect(DEFAULT_MARKET_TEMPLATES.length).toBeGreaterThanOrEqual(50);
   });
 
   test('Regional odds formats convert DECIMAL, FRACTIONAL & AMERICAN accurately', () => {

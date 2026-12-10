@@ -40,6 +40,7 @@ interface SportsbookViewProps {
 const TIMEFRAME_TABS = [
   { id: 'all', label: 'All Fixtures', icon: Trophy },
   { id: 'live', label: 'Live Now', icon: Radio },
+  { id: 'starting-soon', label: 'Starting Soon', icon: Flame },
   { id: 'today', label: 'Today', icon: Flame },
   { id: 'tomorrow', label: 'Tomorrow', icon: Calendar },
   { id: 'upcoming', label: 'Upcoming', icon: Sparkles },
@@ -351,31 +352,62 @@ export function SportsbookView({
           </div>
         </div>
 
-        {/* Mobile Sports Scroll */}
-        <div className="flex lg:hidden gap-2 overflow-x-auto pb-1">
-          <button
-            onClick={() => setSelectedSport('')}
-            className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold border transition ${
-              selectedSport === ''
-                ? 'border-[#00E676] bg-[#00E676] text-[#101C35] font-bold'
-                : 'border-[#2D3F61] bg-[#1E2B43] text-slate-200'
-            }`}
-          >
-            All
-          </button>
-          {sports.map((s) => (
+        {/* Top Sports & Popular Leagues Quick Strip */}
+        <div className="space-y-2">
+          <div className="flex gap-2 overflow-x-auto pb-1">
             <button
-              key={s.id}
-              onClick={() => setSelectedSport(s.slug)}
+              onClick={() => {
+                setSelectedSport('');
+                setSelectedComp('');
+              }}
               className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold border transition ${
-                selectedSport === s.slug
+                selectedSport === ''
                   ? 'border-[#00E676] bg-[#00E676] text-[#101C35] font-bold'
-                  : 'border-[#2D3F61] bg-[#1E2B43] text-slate-200'
+                  : 'border-[#2D3F61] bg-[#1E2B43] text-slate-200 hover:border-[#00E676]/50'
               }`}
             >
-              {s.icon} {s.name}
+              All Sports
             </button>
-          ))}
+            {sports.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => {
+                  setSelectedSport(s.slug);
+                  setSelectedComp('');
+                }}
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold border transition ${
+                  selectedSport === s.slug
+                    ? 'border-[#00E676] bg-[#00E676] text-[#101C35] font-bold'
+                    : 'border-[#2D3F61] bg-[#1E2B43] text-slate-200 hover:border-[#00E676]/50'
+                }`}
+              >
+                {s.icon} {s.name}
+                {s._count.events > 0 ? ` (${s._count.events})` : ''}
+              </button>
+            ))}
+          </div>
+
+          {competitions.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <span className="shrink-0 text-[10px] font-extrabold uppercase tracking-wider text-[#FFB020] mr-1">
+                Leagues:
+              </span>
+              {competitions.slice(0, 12).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setSelectedComp(selectedComp === c.slug ? '' : c.slug)}
+                  className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                    selectedComp === c.slug
+                      ? 'border-[#00E676] bg-[#00E676]/20 text-[#00E676]'
+                      : 'border-[#2D3F61] bg-[#101C35] text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Timeframe Tabs */}

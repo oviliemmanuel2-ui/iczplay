@@ -11,6 +11,7 @@ export interface PlacedBet {
   potentialPayoutKobo: number;
   payoutKobo: number;
   cashOutKobo?: number | null;
+  partialCashOutKobo?: number;
   cashedOutAt?: string | null;
   systemConfigJson?: string | null;
   isDemo: boolean;
@@ -43,7 +44,9 @@ export async function validateBetSlip(
     issues: string[];
     oddsChanges: Array<{ selectionId: string; previous: number; current: number }>;
     combinedOddsScaled: number;
+    impliedProbabilityPct?: number;
     potentialPayoutKobo: number;
+    potentialProfitKobo?: number;
     systemSummary?: {
       systemRule: SystemBetRule;
       combinationCount: number;
@@ -104,13 +107,20 @@ export async function fetchCashOutQuote(betId: string) {
     eligible: boolean;
     reason: string | null;
     cashOutOfferKobo: number;
+    remainingStakeKobo?: number;
+    partialOptions?: number[];
   }>(`/bets/${encodeURIComponent(betId)}/cashout-quote`, { auth: true });
 }
 
-export async function executeCashOut(betId: string) {
+export async function executeCashOut(betId: string, partialPercent = 100) {
   return apiFetch<{
     bet: PlacedBet;
     wallet: unknown;
     cashOutOfferKobo: number;
-  }>(`/bets/${encodeURIComponent(betId)}/cashout`, { method: 'POST', auth: true });
+    isPartial?: boolean;
+  }>(`/bets/${encodeURIComponent(betId)}/cashout`, {
+    method: 'POST',
+    auth: true,
+    body: JSON.stringify({ partialPercent }),
+  });
 }

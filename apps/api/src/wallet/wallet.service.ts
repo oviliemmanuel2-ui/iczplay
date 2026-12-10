@@ -204,7 +204,13 @@ export class WalletService {
 
   async settleBetCashOut(
     tx: Prisma.TransactionClient,
-    params: { userId: string; stakeKobo: bigint; cashOutKobo: bigint; betReference: string },
+    params: {
+      userId: string;
+      stakeKobo: bigint;
+      cashOutKobo: bigint;
+      betReference: string;
+      cashOutReference?: string;
+    },
   ) {
     const diff = params.cashOutKobo - params.stakeKobo;
     const entries: Array<{ accountCode: string; direction: 'DEBIT' | 'CREDIT'; amountKobo: bigint }> = [
@@ -217,10 +223,11 @@ export class WalletService {
       entries.push({ accountCode: 'SYS_HOUSE_REVENUE', direction: 'CREDIT', amountKobo: -diff });
     }
 
+    const refSuffix = params.cashOutReference || params.betReference;
     const ledgerTx = await this.ledger.postTransaction(tx, {
-      reference: `LTX-CASHOUT-${params.betReference}`,
+      reference: `LTX-CASHOUT-${refSuffix}`,
       type: 'BET_CASHOUT',
-      description: `Cash-out settlement for bet ${params.betReference}`,
+      description: `Cash-out settlement for bet ${params.betReference} (${refSuffix})`,
       isDemo: true,
       entries,
     });
@@ -231,6 +238,61 @@ export class WalletService {
         reservedBalanceKobo: { decrement: params.stakeKobo },
         availableBalanceKobo: { increment: params.cashOutKobo },
         totalWinningsKobo: { increment: params.cashOutKobo },
+      },
+    });
+    return { ledgerTx, wallet: serializeWallet(wallet) };
+  }
+
+  async settleCasinoDebit(
+    tx: Prisma.TransactionClient,
+    params: { userId: string; amountKobo: bigint; reference: string; gameSlug: string },
+  ) {
+    const updated = await tx.wallet.updateMany({
+      where: {
+        userId: params.userId,
+        availableBalanceKobo: { gte: params.amountKobo },
+      },
+      data: {
+        availableBalanceKobo: { decrement: params.amountKobo },
+      },
+    });
+    if (updated.count === 0) {
+      throw new BadRequestException('Insufficient available balance for casino wager');
+    }
+
+    const ledgerTx = await this.ledger.postTransaction(tx, {
+      reference: `LTX-CASINO-BET-${params.reference}`,
+      type: 'BET_RESERVE',
+      description: `Casino wager on ${params.gameSlug} (${params.reference})`,
+      isDemo: true,
+      entries: [
+        { accountCode: `USER_AVAILABLE:${params.userId}`, direction: 'DEBIT', amountKobo: params.amountKobo },
+        { accountCode: 'SYS_HOUSE_REVENUE', direction: 'CREDIT', amountKobo: params.amountKobo },
+      ],
+    });
+    const wallet = await tx.wallet.findUniqueOrThrow({ where: { userId: params.userId } });
+    return { ledgerTx, wallet: serializeWallet(wallet) };
+  }
+
+  async settleCasinoCredit(
+    tx: Prisma.TransactionClient,
+    params: { userId: string; amountKobo: bigint; reference: string; gameSlug: string; type: 'WIN' | 'REFUND' },
+  ) {
+    const ledgerTx = await this.ledger.postTransaction(tx, {
+      reference: `LTX-CASINO-${params.type}-${params.reference}`,
+      type: params.type === 'REFUND' ? 'BET_VOID_REFUND' : 'BET_WIN',
+      description: `Casino ${params.type.toLowerCase()} on ${params.gameSlug} (${params.reference})`,
+      isDemo: true,
+      entries: [
+        { accountCode: 'SYS_HOUSE_REVENUE', direction: 'DEBIT', amountKobo: params.amountKobo },
+        { accountCode: `USER_AVAILABLE:${params.userId}`, direction: 'CREDIT', amountKobo: params.amountKobo },
+      ],
+    });
+    const wallet = await tx.wallet.update({
+      where: { userId: params.userId },
+      data: {
+        availableBalanceKobo: { increment: params.amountKobo },
+        ...(params.type === 'WIN' ? { totalWinningsKobo: { increment: params.amountKobo } } : {}),
       },
     });
     return { ledgerTx, wallet: serializeWallet(wallet) };

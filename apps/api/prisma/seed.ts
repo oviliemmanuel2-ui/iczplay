@@ -4,8 +4,10 @@ import {
   ADMIN_PERMISSIONS,
   AdminPermissionCode,
   AdminRoleCode,
+  CASINO_ORIGINALS_SPEC,
   DEFAULT_INTERNATIONAL_COUNTRIES,
   DEFAULT_MARKET_TEMPLATES,
+  INTERNATIONAL_PAYMENT_METHODS,
   INTERNATIONAL_SPORTS_CATALOG,
   SUPPORTED_CURRENCIES,
 } from '@iczplay/shared';
@@ -909,6 +911,98 @@ async function main() {
         category: 'DEPOSIT',
         title: 'Welcome to ICZPLAY International Demo Sportsbook',
         message: 'Your demo account is verified and funded with $500.00 in virtual demo funds.',
+      },
+    });
+  }
+
+  // 12. International Payment Method Configurations
+  for (const pm of INTERNATIONAL_PAYMENT_METHODS) {
+    await prisma.paymentMethodConfig.upsert({
+      where: { code: pm.code },
+      update: {
+        name: pm.name,
+        category: pm.category,
+        providerCode: pm.providerCode,
+        allowedCountriesJson: JSON.stringify(pm.allowedCountries),
+        blockedCountriesJson: JSON.stringify(pm.blockedCountries),
+        currenciesJson: JSON.stringify(pm.currencies),
+        feeBps: pm.feeBps,
+        minAmountMinor: BigInt(pm.minAmountMinor),
+        maxAmountMinor: BigInt(pm.maxAmountMinor),
+        requiresCryptoLicense: pm.requiresCryptoLicense,
+        isDemoSupported: pm.isDemoSupported,
+      },
+      create: {
+        code: pm.code,
+        name: pm.name,
+        category: pm.category,
+        providerCode: pm.providerCode,
+        allowedCountriesJson: JSON.stringify(pm.allowedCountries),
+        blockedCountriesJson: JSON.stringify(pm.blockedCountries),
+        currenciesJson: JSON.stringify(pm.currencies),
+        feeBps: pm.feeBps,
+        minAmountMinor: BigInt(pm.minAmountMinor),
+        maxAmountMinor: BigInt(pm.maxAmountMinor),
+        requiresCryptoLicense: pm.requiresCryptoLicense,
+        isDemoSupported: pm.isDemoSupported,
+        isActive: true,
+      },
+    });
+  }
+
+  // 13. Casino Providers & ICZPLAY Originals Registry (Pending Licensed RNG Certification)
+  const aggregatorProvider = await prisma.casinoProvider.upsert({
+    where: { code: 'LICENSED_AGGREGATOR_PENDING' },
+    update: {},
+    create: {
+      code: 'LICENSED_AGGREGATOR_PENDING',
+      name: 'Licensed International Casino Aggregator (Awaiting Credentials)',
+      adapterType: 'SEAMLESS_AGGREGATOR',
+      isLicensed: false,
+      isActive: false,
+      status: 'PROVIDER_PENDING',
+      jurisdictionsJson: JSON.stringify([]),
+    },
+  });
+
+  const originalsProvider = await prisma.casinoProvider.upsert({
+    where: { code: 'ICZPLAY_ORIGINALS_ENGINE' },
+    update: {},
+    create: {
+      code: 'ICZPLAY_ORIGINALS_ENGINE',
+      name: 'ICZPLAY Provably Fair Originals (Awaiting Certified RNG Audit)',
+      adapterType: 'PROVABLY_FAIR_ORIGINALS',
+      isLicensed: false,
+      isActive: false,
+      status: 'PROVIDER_PENDING',
+      jurisdictionsJson: JSON.stringify([]),
+    },
+  });
+
+  void aggregatorProvider;
+
+  for (const orig of CASINO_ORIGINALS_SPEC) {
+    await prisma.casinoGame.upsert({
+      where: { slug: orig.slug },
+      update: {
+        name: orig.name,
+        category: orig.category,
+        rtpBps: orig.rtpBps,
+        volatility: orig.volatility,
+      },
+      create: {
+        providerId: originalsProvider.id,
+        externalGameId: orig.slug,
+        slug: orig.slug,
+        name: orig.name,
+        category: orig.category,
+        rtpBps: orig.rtpBps,
+        volatility: orig.volatility,
+        isOriginal: true,
+        isFeatured: true,
+        isActive: true,
+        supportsDemo: false,
+        tagsJson: JSON.stringify([orig.provablyFairAlgorithm, 'ORIGINALS']),
       },
     });
   }

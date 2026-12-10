@@ -16,6 +16,7 @@ interface OddsButtonProps {
   label: string;
   selectionName: string;
   oddsScaled: number;
+  previousOddsScaled?: number | null;
   selectionStatus: string;
   allowSameEvent?: boolean;
 }
@@ -28,6 +29,13 @@ export function OddsButton(props: OddsButtonProps) {
 
   const liveOdd = latestOdds[props.selectionId];
   const currentOdds = liveOdd ? liveOdd.newOddsScaled : props.oddsScaled;
+  const movement: 'up' | 'down' | null =
+    pulse ||
+    (props.previousOddsScaled && props.previousOddsScaled !== currentOdds
+      ? currentOdds > props.previousOddsScaled
+        ? 'up'
+        : 'down'
+      : null);
   const currentMarketStatus = marketStatuses[props.marketId] || props.marketStatus;
   const suspended = currentMarketStatus !== 'OPEN' || props.selectionStatus !== 'ACTIVE';
   const selected = hasSelection(props.selectionId);
@@ -82,10 +90,10 @@ export function OddsButton(props: OddsButtonProps) {
       ) : (
         <span className="mt-0.5 flex items-center gap-0.5 text-sm font-extrabold tabular-nums">
           {formatOddsDisplay(currentOdds)}
-          {pulse === 'up' && (
+          {movement === 'up' && (
             <TrendingUp className={`h-3 w-3 ${selected ? 'text-[#101C35]' : 'text-[#00E676]'}`} />
           )}
-          {pulse === 'down' && (
+          {movement === 'down' && (
             <TrendingDown className={`h-3 w-3 ${selected ? 'text-[#101C35]' : 'text-[#FF4D6D]'}`} />
           )}
         </span>

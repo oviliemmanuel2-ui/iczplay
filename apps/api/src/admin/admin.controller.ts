@@ -32,12 +32,14 @@ import {
   SettleEventDto,
   TogglePromotionDto,
   TriggerProviderSyncDto,
+  UpdateCasinoProviderDto,
   UpdateCountryDto,
   UpdateCurrencyDto,
   UpdateCustomerStatusDto,
   UpdateEventDto,
   UpdateMarketConfigDto,
   UpdateMarketStatusDto,
+  UpdateProviderMappingDto,
   UpdateSelectionOddsDto,
   UpdateSettingDto,
 } from './admin.dto';
@@ -377,5 +379,49 @@ export class AdminController {
     @Req() req: { admin: JwtAdminPayload; ip?: string },
   ) {
     return this.adminService.updateMarketConfig(marketType, body, req.admin, req.ip);
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Get('markets/completeness')
+  getMarketCompleteness(@Query('sport') sport?: string) {
+    return this.adminService.getMarketCompleteness(sport);
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Get('events/:id/market-diagnostics')
+  getEventMarketDiagnostics(@Param('id') id: string) {
+    return this.adminService.getEventMarketDiagnostics(id);
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Get('market-mappings')
+  listMarketMappings() {
+    return this.adminService.listProviderMarketMappings();
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Patch('market-mappings/:id')
+  updateMarketMapping(
+    @Param('id') id: string,
+    @Body() body: UpdateProviderMappingDto,
+    @Req() req: { admin: JwtAdminPayload; ip?: string },
+  ) {
+    return this.adminService.updateProviderMarketMapping(id, body, req.admin, req.ip);
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Get('casino/overview')
+  getCasinoOverview() {
+    return this.adminService.getCasinoOverview();
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SETTINGS_MANAGE)
+  @Patch('casino/providers/:id')
+  updateCasinoProvider(
+    @Param('id') id: string,
+    @Body() body: UpdateCasinoProviderDto,
+    @Req() req: { admin: JwtAdminPayload; ip?: string },
+  ) {
+    return this.adminService.updateCasinoProvider(id, body, req.admin, req.ip);
   }
 }

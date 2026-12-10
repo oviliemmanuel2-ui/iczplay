@@ -6,6 +6,7 @@ export interface SelectionItem {
   code: string;
   name: string;
   oddsScaled: number;
+  previousOddsScaled?: number | null;
   status: string;
 }
 
@@ -18,6 +19,8 @@ export interface MarketItem {
   line: string | null;
   status: string;
   isMain: boolean;
+  providerMarketId?: string | null;
+  lastOddsUpdatedAt?: string | null;
   selections: SelectionItem[];
 }
 
@@ -38,8 +41,8 @@ export interface SportEvent {
   statsJson: string | null;
   sport: { id: string; slug: string; name: string; icon?: string };
   competition: { id: string; slug: string; name: string; country: string; region?: string };
-  homeTeam: { id: string; name: string; shortName: string };
-  awayTeam: { id: string; name: string; shortName: string };
+  homeTeam: { id: string; name: string; shortName: string; logoUrl?: string | null };
+  awayTeam: { id: string; name: string; shortName: string; logoUrl?: string | null };
   markets: MarketItem[];
   _count?: { markets: number };
 }

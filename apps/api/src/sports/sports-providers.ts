@@ -1,3 +1,4 @@
+import { resolveDynamicMarketMetadata } from '@iczplay/shared';
 import {
   ISportsDataProvider,
   NormalizedCompetition,
@@ -274,6 +275,7 @@ interface OddsApiBookmakerOutcome {
   name: string;
   price: number;
   point?: number;
+  description?: string;
 }
 
 interface OddsApiBookmakerMarket {
@@ -421,43 +423,55 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
       ? THE_ODDS_API_LEAGUES.filter((m) => m.competition.sportSlug === sportSlug)
       : [...THE_ODDS_API_LEAGUES];
 
-    if (sportSlug && sportSlug !== 'tennis' && base.length > 0) {
-      return base;
-    }
+    const seenKeys = new Set(base.map((m) => m.sportKey));
+    const apiKey = this.getApiKey();
+    if (!apiKey) return base;
 
-    // Dynamically discover active ATP/WTA Tennis keys when needed
-    if (!sportSlug || sportSlug === 'tennis') {
-      const apiKey = this.getApiKey();
-      if (apiKey) {
-        try {
-          const res = await fetch(
-            `https://api.the-odds-api.com/v4/sports/?apiKey=${encodeURIComponent(apiKey)}`,
-            { signal: AbortSignal.timeout(8000) },
-          );
-          if (res.ok) {
-            const items = (await res.json()) as OddsApiSportListItem[];
-            for (const s of items) {
-              if (!s.active) continue;
-              if (s.key.startsWith('tennis_atp') || s.key.startsWith('tennis_wta')) {
-                base.push({
-                  sportKey: s.key,
-                  competition: {
-                    slug: s.key.replace(/_/g, '-'),
-                    name: s.title,
-                    sportSlug: 'tennis',
-                    country: 'International',
-                    region: inferTennisRegion(s.title),
-                    externalKey: s.key,
-                    isFeatured: true,
-                  },
-                });
-              }
-            }
+    try {
+      const res = await fetch(
+        `https://api.the-odds-api.com/v4/sports/?apiKey=${encodeURIComponent(apiKey)}`,
+        { signal: AbortSignal.timeout(8000) },
+      );
+      if (res.ok) {
+        const items = (await res.json()) as OddsApiSportListItem[];
+        for (const s of items) {
+          if (!s.active || seenKeys.has(s.key)) continue;
+
+          let inferredSport: string | null = null;
+          if (s.key.startsWith('tennis_atp') || s.key.startsWith('tennis_wta')) {
+            inferredSport = 'tennis';
+          } else if (s.key.startsWith('golf_')) {
+            inferredSport = 'golf';
+          } else if (s.key.startsWith('aussierules_')) {
+            inferredSport = 'aussie-rules';
+          } else if (s.key.startsWith('lacrosse_')) {
+            inferredSport = 'lacrosse';
+          } else if (s.key.startsWith('rugbyleague_')) {
+            inferredSport = 'rugby';
+          } else if (s.key.startsWith('cricket_') && !seenKeys.has(s.key)) {
+            inferredSport = 'cricket';
           }
-        } catch {
-          // Graceful skip if dynamic tennis discovery fails
+
+          if (!inferredSport) continue;
+          if (sportSlug && inferredSport !== sportSlug) continue;
+
+          seenKeys.add(s.key);
+          base.push({
+            sportKey: s.key,
+            competition: {
+              slug: s.key.replace(/_/g, '-'),
+              name: s.title,
+              sportSlug: inferredSport,
+              country: 'International',
+              region: inferredSport === 'tennis' ? inferTennisRegion(s.title) : 'GLOBAL',
+              externalKey: s.key,
+              isFeatured: inferredSport === 'tennis' || inferredSport === 'golf',
+            },
+          });
         }
       }
+    } catch {
+      // Graceful skip if dynamic sports discovery fails
     }
 
     return base;
@@ -541,146 +555,76 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
           }
 
           const markets: NormalizedMarket[] = [];
-          const bookmakerMarkets = item.bookmakers?.[0]?.markets || [];
+          const seenMarketKeys = new Set<string>();
 
-          for (const bm of bookmakerMarkets) {
-            const outcomes = bm.outcomes || [];
-            if (outcomes.length === 0) continue;
+          const ingestBookmakerMarkets = (bookmakerMarkets: OddsApiBookmakerMarket[]) => {
+            for (const bm of bookmakerMarkets) {
+              const outcomes = bm.outcomes || [];
+              if (outcomes.length === 0) continue;
 
-            if (bm.key === 'h2h') {
-              const hasDraw = outcomes.some((o) => o.name.toLowerCase() === 'draw');
-              const isFootball = mapping.competition.sportSlug === 'football';
-              markets.push({
-                type: hasDraw || isFootball ? '1X2' : 'MONEYLINE',
-                name: hasDraw || isFootball ? 'Match Result (1X2)' : 'Match Winner',
-                isMain: true,
-                selections: outcomes.map((o) => ({
-                  code:
-                    o.name === item.home_team
-                      ? 'HOME'
-                      : o.name === item.away_team
-                        ? 'AWAY'
-                        : o.name.toLowerCase() === 'draw'
-                          ? 'DRAW'
-                          : o.name.toUpperCase().slice(0, 16),
-                  name: o.name,
-                  oddsScaled: toOddsScaled(o.price),
-                })),
-              });
-            } else if (bm.key === 'totals' || bm.key === 'alternate_totals') {
-              const byLine = new Map<string, typeof outcomes>();
+              const sportSlug = mapping.competition.sportSlug;
+              const resolved = resolveDynamicMarketMetadata(bm.key, bm.key, sportSlug);
+
+              // Group by (point/line + description) when multiple lines/player props exist
+              const groups = new Map<string, OddsApiBookmakerOutcome[]>();
               for (const o of outcomes) {
-                const line = o.point != null ? String(o.point) : '2.5';
-                const list = byLine.get(line) || [];
-                list.push(o);
-                byLine.set(line, list);
+                const linePart = o.point !== undefined ? String(o.point) : '';
+                const descPart = o.description ? String(o.description) : '';
+                const groupKey = `${linePart}|${descPart}`;
+                const arr = groups.get(groupKey) || [];
+                arr.push(o);
+                groups.set(groupKey, arr);
               }
-              for (const [line, lineOutcomes] of byLine.entries()) {
+
+              for (const [groupKey, groupOutcomes] of groups.entries()) {
+                const [lineRaw, descRaw] = groupKey.split('|');
+                const line = lineRaw || undefined;
+                const dedupKey = `${resolved.marketType}|${line || ''}|${descRaw || ''}`;
+                if (seenMarketKeys.has(dedupKey)) continue;
+                seenMarketKeys.add(dedupKey);
+
+                const marketLabel = descRaw
+                  ? `${resolved.label}: ${descRaw}${line ? ` (${line})` : ''}`
+                  : line
+                    ? `${resolved.label} (${line})`
+                    : resolved.label;
+
                 markets.push({
-                  type: 'OVER_UNDER',
-                  name: `Over / Under ${line}`,
-                  line,
-                  isMain: false,
-                  selections: lineOutcomes.map((o) => ({
-                    code: `${o.name.toUpperCase().startsWith('OVER') ? 'OVER' : 'UNDER'}_${line}`,
-                    name: `${o.name} ${line}`,
-                    oddsScaled: toOddsScaled(o.price),
-                  })),
+                  type: resolved.marketType,
+                  category: resolved.category,
+                  name: marketLabel,
+                  line: line ?? null,
+                  isMain: markets.length === 0 && (bm.key === 'h2h' || bm.key === 'h2h_3_way'),
+                  providerMarketKey: bm.key,
+                  providerMarketId: `theodds:${item.id}:${bm.key}:${line || 'base'}:${descRaw || 'std'}`,
+                  selections: groupOutcomes.map((o, idx) => {
+                    const baseName = o.description ? `${o.description} — ${o.name}` : o.name;
+                    const code =
+                      o.name === item.home_team
+                        ? line ? `HOME_${line}` : 'HOME'
+                        : o.name === item.away_team
+                          ? line ? `AWAY_${line}` : 'AWAY'
+                          : o.name.toLowerCase() === 'draw'
+                            ? 'DRAW'
+                            : line && /^(over|under)$/i.test(o.name.trim())
+                              ? `${o.name.trim().toUpperCase()}_${line}`
+                              : `${o.name.toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 24)}_${idx}`;
+
+                    return {
+                      code,
+                      name: o.point !== undefined && !descRaw ? `${baseName} (${o.point})` : baseName,
+                      oddsScaled: toOddsScaled(o.price),
+                      providerSelectionId: `theodds:${item.id}:${bm.key}:${code}`,
+                    };
+                  }),
                 });
               }
-            } else if (bm.key === 'spreads') {
-              const line = outcomes[0]?.point != null ? String(outcomes[0].point) : '0';
-              markets.push({
-                type:
-                  mapping.competition.sportSlug === 'basketball' ||
-                  mapping.competition.sportSlug === 'american-football'
-                    ? 'POINT_SPREAD'
-                    : 'ASIAN_HANDICAP',
-                name: 'Handicap / Point Spread',
-                line,
-                isMain: false,
-                selections: outcomes.map((o) => ({
-                  code: o.name === item.home_team ? 'HOME' : 'AWAY',
-                  name: `${o.name} (${o.point ?? line})`,
-                  oddsScaled: toOddsScaled(o.price),
-                })),
-              });
-            } else if (bm.key === 'btts') {
-              markets.push({
-                type: 'BTTS',
-                name: 'Both Teams to Score',
-                isMain: false,
-                selections: outcomes.map((o) => ({
-                  code: o.name.toUpperCase().slice(0, 12),
-                  name: o.name,
-                  oddsScaled: toOddsScaled(o.price),
-                })),
-              });
-            } else if (bm.key === 'double_chance') {
-              markets.push({
-                type: 'DOUBLE_CHANCE',
-                name: 'Double Chance',
-                isMain: false,
-                selections: outcomes.map((o) => ({
-                  code: o.name.toUpperCase().replace(/[^A-Z0-9]/g, '_').slice(0, 16),
-                  name: o.name,
-                  oddsScaled: toOddsScaled(o.price),
-                })),
-              });
-            } else if (bm.key === 'draw_no_bet') {
-              markets.push({
-                type: 'DRAW_NO_BET',
-                name: 'Draw No Bet',
-                isMain: false,
-                selections: outcomes.map((o) => ({
-                  code: o.name === item.home_team ? 'HOME' : 'AWAY',
-                  name: o.name,
-                  oddsScaled: toOddsScaled(o.price),
-                })),
-              });
-            } else if (bm.key === 'h2h_h1') {
-              markets.push({
-                type: 'HT_RESULT',
-                name: 'Half-Time Result',
-                isMain: false,
-                selections: outcomes.map((o) => ({
-                  code:
-                    o.name === item.home_team
-                      ? 'HOME'
-                      : o.name === item.away_team
-                        ? 'AWAY'
-                        : o.name.toLowerCase() === 'draw'
-                          ? 'DRAW'
-                          : o.name.toUpperCase().slice(0, 16),
-                  name: o.name,
-                  oddsScaled: toOddsScaled(o.price),
-                })),
-              });
-            } else if (bm.key === 'h2h_q1') {
-              markets.push({
-                type: 'QUARTER_RESULT',
-                name: '1st Quarter Winner',
-                isMain: false,
-                selections: outcomes.map((o) => ({
-                  code: o.name === item.home_team ? 'HOME' : 'AWAY',
-                  name: o.name,
-                  oddsScaled: toOddsScaled(o.price),
-                })),
-              });
-            } else if (bm.key === 'team_totals') {
-              const line = outcomes[0]?.point != null ? String(outcomes[0].point) : undefined;
-              markets.push({
-                type: 'TEAM_TOTALS',
-                name: line ? `Team Totals (${line})` : 'Team Totals',
-                line,
-                isMain: false,
-                selections: outcomes.map((o) => ({
-                  code: o.name.toUpperCase().replace(/[^A-Z0-9]/g, '_').slice(0, 20),
-                  name: o.point != null ? `${o.name} (${o.point})` : o.name,
-                  oddsScaled: toOddsScaled(o.price),
-                })),
-              });
             }
+          };
+
+          // Ingest all markets across bookmakers (preferring primary bookmaker first, filling extra unique markets from others)
+          for (const bookmaker of item.bookmakers || []) {
+            ingestBookmakerMarkets(bookmaker.markets || []);
           }
 
           if (markets.length === 0) continue;
@@ -870,6 +814,76 @@ export class ApiSportsAdapter implements ISportsDataProvider {
       let lastStatus: number | undefined;
       const seenIds = new Set<number>();
 
+      const oddsByFixtureId = new Map<number, NormalizedMarket[]>();
+      try {
+        const oddsRes = await fetch(
+          `https://v3.football.api-sports.io/odds?date=${today}`,
+          {
+            headers: { 'x-apisports-key': apiKey },
+            signal: AbortSignal.timeout(10000),
+          },
+        );
+        if (oddsRes.ok) {
+          const oddsPayload = (await oddsRes.json()) as {
+            response?: Array<{
+              fixture?: { id?: number };
+              bookmakers?: Array<{
+                bets?: Array<{
+                  id?: number;
+                  name?: string;
+                  values?: Array<{ value?: string; odd?: string }>;
+                }>;
+              }>;
+            }>;
+          };
+          for (const entry of oddsPayload.response || []) {
+            const fid = entry.fixture?.id;
+            if (!fid) continue;
+            const bm = entry.bookmakers?.[0];
+            if (!bm?.bets) continue;
+
+            const fixtureMarkets: NormalizedMarket[] = [];
+            for (const bet of bm.bets) {
+              const rawName = (bet.name || '').trim();
+              if (!rawName || !bet.values || bet.values.length === 0) continue;
+              const rawKey = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+              const meta = resolveDynamicMarketMetadata(rawKey, rawName, 'football');
+
+              const selections = bet.values
+                .map((v, idx) => {
+                  const dec = Number(v.odd);
+                  if (!Number.isFinite(dec) || dec < 1.01) return null;
+                  const valStr = String(v.value || `Option_${idx}`).trim();
+                  const code = valStr.toUpperCase().replace(/[^A-Z0-9.+_-]+/g, '_').slice(0, 28);
+                  return {
+                    code,
+                    name: valStr,
+                    oddsScaled: toOddsScaled(dec),
+                    providerSelectionId: `apisports:${fid}:${bet.id ?? rawKey}:${code}`,
+                  };
+                })
+                .filter((x): x is NonNullable<typeof x> => x !== null);
+
+              if (selections.length === 0) continue;
+              fixtureMarkets.push({
+                type: meta.marketType,
+                category: meta.category,
+                name: rawName,
+                isMain: fixtureMarkets.length === 0 && meta.marketType === '1X2',
+                providerMarketKey: rawKey,
+                providerMarketId: `apisports:${fid}:${bet.id ?? rawKey}`,
+                selections,
+              });
+            }
+            if (fixtureMarkets.length > 0) {
+              oddsByFixtureId.set(fid, fixtureMarkets);
+            }
+          }
+        }
+      } catch {
+        // Pre-match extended odds fetch is best-effort alongside fixture feed
+      }
+
       for (const url of urls) {
         const res = await fetch(url, {
           headers: { 'x-apisports-key': apiKey },
@@ -924,7 +938,7 @@ export class ApiSportsAdapter implements ISportsDataProvider {
             awayScore,
             matchMinute: item.fixture.status.elapsed,
             period: mapped.period,
-            markets: [],
+            markets: oddsByFixtureId.get(item.fixture.id) || [],
           });
         }
       }
@@ -1275,8 +1289,9 @@ const ESPN_LEAGUES: EspnLeagueMapping[] = [
 interface EspnCompetitorRaw {
   homeAway?: string;
   score?: string | number;
-  team?: { displayName?: string; shortDisplayName?: string; name?: string };
+  team?: { displayName?: string; shortDisplayName?: string; name?: string; logo?: string };
   athlete?: { displayName?: string; shortName?: string };
+  statistics?: Array<{ name?: string; displayValue?: string }>;
 }
 
 interface EspnStatusRaw {
@@ -1377,123 +1392,200 @@ function mapEspnStatus(
   return { status: mappedStatus, matchMinute, period };
 }
 
+function extractEspnStatsJson(
+  homeComp: EspnCompetitorRaw,
+  awayComp: EspnCompetitorRaw,
+): string | null {
+  const hStats = homeComp.statistics || [];
+  const aStats = awayComp.statistics || [];
+  if (hStats.length === 0 && aStats.length === 0) return null;
+
+  const findStat = (list: Array<{ name?: string; displayValue?: string }>, key: string) => {
+    const item = list.find((s) => (s.name || '').toLowerCase() === key);
+    if (!item?.displayValue) return undefined;
+    const n = Number.parseFloat(item.displayValue.replace('%', ''));
+    return Number.isFinite(n) ? n : undefined;
+  };
+
+  const out: Record<string, number> = {};
+  const possH = findStat(hStats, 'possessionpct');
+  const possA = findStat(aStats, 'possessionpct');
+  if (possH !== undefined && possA !== undefined) {
+    out.possessionHome = possH;
+    out.possessionAway = possA;
+  }
+  const sogH = findStat(hStats, 'shotsontarget');
+  const sogA = findStat(aStats, 'shotsontarget');
+  if (sogH !== undefined && sogA !== undefined) {
+    out.shotsOnTargetHome = sogH;
+    out.shotsOnTargetAway = sogA;
+  }
+  const corH = findStat(hStats, 'woncorners');
+  const corA = findStat(aStats, 'woncorners');
+  if (corH !== undefined && corA !== undefined) {
+    out.cornersHome = corH;
+    out.cornersAway = corA;
+  }
+  return Object.keys(out).length > 0 ? JSON.stringify(out) : null;
+}
+
 function buildEspnMarkets(
   comp: EspnCompetitionRaw,
   sportSlug: string,
   homeName: string,
   awayName: string,
+  eventRef: string,
 ): NormalizedMarket[] {
-  const odds0 = comp.odds?.[0];
-  if (!odds0) return [];
+  const oddsEntries = comp.odds || [];
+  if (oddsEntries.length === 0) return [];
 
   const markets: NormalizedMarket[] = [];
+  const seenKeys = new Set<string>();
 
-  const homeMl = americanOddsToDecimalScaled(
-    odds0.moneyline?.home?.close?.odds ??
-      odds0.moneyline?.home?.open?.odds ??
-      odds0.homeTeamOdds?.moneyLine,
-  );
-  const awayMl = americanOddsToDecimalScaled(
-    odds0.moneyline?.away?.close?.odds ??
-      odds0.moneyline?.away?.open?.odds ??
-      odds0.awayTeamOdds?.moneyLine,
-  );
-  const drawMl = americanOddsToDecimalScaled(
-    odds0.moneyline?.draw?.close?.odds ??
-      odds0.moneyline?.draw?.open?.odds ??
-      odds0.drawOdds?.moneyLine,
-  );
+  for (const oddsEntry of oddsEntries) {
+    const homeMl = americanOddsToDecimalScaled(
+      oddsEntry.moneyline?.home?.close?.odds ??
+        oddsEntry.moneyline?.home?.open?.odds ??
+        oddsEntry.homeTeamOdds?.moneyLine,
+    );
+    const awayMl = americanOddsToDecimalScaled(
+      oddsEntry.moneyline?.away?.close?.odds ??
+        oddsEntry.moneyline?.away?.open?.odds ??
+        oddsEntry.awayTeamOdds?.moneyLine,
+    );
+    const drawMl = americanOddsToDecimalScaled(
+      oddsEntry.moneyline?.draw?.close?.odds ??
+        oddsEntry.moneyline?.draw?.open?.odds ??
+        oddsEntry.drawOdds?.moneyLine,
+    );
 
-  if (homeMl && awayMl) {
-    if (sportSlug === 'football' && drawMl) {
+    if (homeMl && awayMl) {
+      if (sportSlug === 'football' && drawMl && !seenKeys.has('1X2|')) {
+        seenKeys.add('1X2|');
+        markets.push({
+          type: '1X2',
+          category: 'MAIN',
+          name: 'Match Result (1X2)',
+          isMain: true,
+          providerMarketKey: 'h2h_3_way',
+          providerMarketId: `${eventRef}:1X2`,
+          selections: [
+            { code: 'HOME', name: homeName, oddsScaled: homeMl, providerSelectionId: `${eventRef}:1X2:HOME` },
+            { code: 'DRAW', name: 'Draw', oddsScaled: drawMl, providerSelectionId: `${eventRef}:1X2:DRAW` },
+            { code: 'AWAY', name: awayName, oddsScaled: awayMl, providerSelectionId: `${eventRef}:1X2:AWAY` },
+          ],
+        });
+      } else if (!seenKeys.has('MONEYLINE|') && !(sportSlug === 'football' && drawMl)) {
+        seenKeys.add('MONEYLINE|');
+        markets.push({
+          type: 'MONEYLINE',
+          category: 'MAIN',
+          name: 'Match Winner',
+          isMain: true,
+          providerMarketKey: 'h2h',
+          providerMarketId: `${eventRef}:MONEYLINE`,
+          selections: [
+            { code: 'HOME', name: homeName, oddsScaled: homeMl, providerSelectionId: `${eventRef}:MONEYLINE:HOME` },
+            { code: 'AWAY', name: awayName, oddsScaled: awayMl, providerSelectionId: `${eventRef}:MONEYLINE:AWAY` },
+          ],
+        });
+      }
+    }
+
+    const overOdds = americanOddsToDecimalScaled(
+      oddsEntry.total?.over?.close?.odds ?? oddsEntry.total?.over?.open?.odds ?? oddsEntry.overOdds,
+    );
+    const underOdds = americanOddsToDecimalScaled(
+      oddsEntry.total?.under?.close?.odds ?? oddsEntry.total?.under?.open?.odds ?? oddsEntry.underOdds,
+    );
+    const rawOverLine = oddsEntry.total?.over?.close?.line ?? oddsEntry.total?.over?.open?.line;
+    const lineNum =
+      rawOverLine !== undefined
+        ? rawOverLine.replace(/^o/i, '')
+        : oddsEntry.overUnder !== undefined
+          ? String(oddsEntry.overUnder)
+          : undefined;
+
+    if (overOdds && underOdds && lineNum && !seenKeys.has(`OVER_UNDER|${lineNum}`)) {
+      seenKeys.add(`OVER_UNDER|${lineNum}`);
       markets.push({
-        type: '1X2',
-        name: 'Match Result (1X2)',
-        isMain: true,
+        type: 'OVER_UNDER',
+        category: 'TOTALS',
+        name: `Total (${lineNum})`,
+        line: lineNum,
+        isMain: markets.length === 0,
+        providerMarketKey: 'totals',
+        providerMarketId: `${eventRef}:OVER_UNDER:${lineNum}`,
         selections: [
-          { code: 'HOME', name: homeName, oddsScaled: homeMl },
-          { code: 'DRAW', name: 'Draw', oddsScaled: drawMl },
-          { code: 'AWAY', name: awayName, oddsScaled: awayMl },
-        ],
-      });
-    } else {
-      markets.push({
-        type: 'MONEYLINE',
-        name: 'Match Winner',
-        isMain: true,
-        selections: [
-          { code: 'HOME', name: homeName, oddsScaled: homeMl },
-          { code: 'AWAY', name: awayName, oddsScaled: awayMl },
+          { code: `OVER_${lineNum}`, name: `Over ${lineNum}`, oddsScaled: overOdds, providerSelectionId: `${eventRef}:OU:${lineNum}:OVER` },
+          { code: `UNDER_${lineNum}`, name: `Under ${lineNum}`, oddsScaled: underOdds, providerSelectionId: `${eventRef}:OU:${lineNum}:UNDER` },
         ],
       });
     }
-  }
 
-  const overOdds = americanOddsToDecimalScaled(
-    odds0.total?.over?.close?.odds ?? odds0.total?.over?.open?.odds ?? odds0.overOdds,
-  );
-  const underOdds = americanOddsToDecimalScaled(
-    odds0.total?.under?.close?.odds ?? odds0.total?.under?.open?.odds ?? odds0.underOdds,
-  );
-  const rawOverLine = odds0.total?.over?.close?.line ?? odds0.total?.over?.open?.line;
-  const lineNum =
-    rawOverLine !== undefined
-      ? rawOverLine.replace(/^o/i, '')
-      : odds0.overUnder !== undefined
-        ? String(odds0.overUnder)
+    const spreadHomeOdds = americanOddsToDecimalScaled(
+      oddsEntry.pointSpread?.home?.close?.odds ??
+        oddsEntry.pointSpread?.home?.open?.odds ??
+        oddsEntry.homeTeamOdds?.spreadOdds,
+    );
+    const spreadAwayOdds = americanOddsToDecimalScaled(
+      oddsEntry.pointSpread?.away?.close?.odds ??
+        oddsEntry.pointSpread?.away?.open?.odds ??
+        oddsEntry.awayTeamOdds?.spreadOdds,
+    );
+    const fallbackSpreadHome =
+      oddsEntry.spread !== undefined ? (oddsEntry.spread > 0 ? `+${oddsEntry.spread}` : String(oddsEntry.spread)) : undefined;
+    const fallbackSpreadAway =
+      oddsEntry.spread !== undefined
+        ? -oddsEntry.spread > 0
+          ? `+${-oddsEntry.spread}`
+          : String(-oddsEntry.spread)
         : undefined;
+    const spreadHomeLine =
+      oddsEntry.pointSpread?.home?.close?.line ??
+      oddsEntry.pointSpread?.home?.open?.line ??
+      fallbackSpreadHome;
+    const spreadAwayLine =
+      oddsEntry.pointSpread?.away?.close?.line ??
+      oddsEntry.pointSpread?.away?.open?.line ??
+      fallbackSpreadAway;
 
-  if (overOdds && underOdds && lineNum) {
-    markets.push({
-      type: 'OVER_UNDER',
-      name: `Total (${lineNum})`,
-      line: lineNum,
-      isMain: markets.length === 0,
-      selections: [
-        { code: `OVER_${lineNum}`, name: `Over ${lineNum}`, oddsScaled: overOdds },
-        { code: `UNDER_${lineNum}`, name: `Under ${lineNum}`, oddsScaled: underOdds },
-      ],
-    });
-  }
+    const spreadType =
+      sportSlug === 'baseball'
+        ? 'RUN_LINE'
+        : sportSlug === 'ice-hockey'
+          ? 'PUCK_LINE'
+          : sportSlug === 'basketball' || sportSlug === 'american-football'
+            ? 'POINT_SPREAD'
+            : 'HANDICAP';
 
-  const spreadHomeOdds = americanOddsToDecimalScaled(
-    odds0.pointSpread?.home?.close?.odds ??
-      odds0.pointSpread?.home?.open?.odds ??
-      odds0.homeTeamOdds?.spreadOdds,
-  );
-  const spreadAwayOdds = americanOddsToDecimalScaled(
-    odds0.pointSpread?.away?.close?.odds ??
-      odds0.pointSpread?.away?.open?.odds ??
-      odds0.awayTeamOdds?.spreadOdds,
-  );
-  const fallbackSpreadHome =
-    odds0.spread !== undefined ? (odds0.spread > 0 ? `+${odds0.spread}` : String(odds0.spread)) : undefined;
-  const fallbackSpreadAway =
-    odds0.spread !== undefined
-      ? -odds0.spread > 0
-        ? `+${-odds0.spread}`
-        : String(-odds0.spread)
-      : undefined;
-  const spreadHomeLine =
-    odds0.pointSpread?.home?.close?.line ??
-    odds0.pointSpread?.home?.open?.line ??
-    fallbackSpreadHome;
-  const spreadAwayLine =
-    odds0.pointSpread?.away?.close?.line ??
-    odds0.pointSpread?.away?.open?.line ??
-    fallbackSpreadAway;
-
-  if (spreadHomeOdds && spreadAwayOdds && spreadHomeLine && spreadAwayLine) {
-    markets.push({
-      type: 'HANDICAP',
-      name: 'Point Spread / Handicap',
-      line: spreadHomeLine,
-      isMain: false,
-      selections: [
-        { code: `HOME_${spreadHomeLine}`, name: `${homeName} (${spreadHomeLine})`, oddsScaled: spreadHomeOdds },
-        { code: `AWAY_${spreadAwayLine}`, name: `${awayName} (${spreadAwayLine})`, oddsScaled: spreadAwayOdds },
-      ],
-    });
+    if (
+      spreadHomeOdds &&
+      spreadAwayOdds &&
+      spreadHomeLine &&
+      spreadAwayLine &&
+      !seenKeys.has(`${spreadType}|${spreadHomeLine}`)
+    ) {
+      seenKeys.add(`${spreadType}|${spreadHomeLine}`);
+      markets.push({
+        type: spreadType,
+        category: 'HANDICAP',
+        name:
+          spreadType === 'RUN_LINE'
+            ? 'Run Line'
+            : spreadType === 'PUCK_LINE'
+              ? 'Puck Line'
+              : 'Handicap / Point Spread',
+        line: spreadHomeLine,
+        isMain: false,
+        providerMarketKey: 'spreads',
+        providerMarketId: `${eventRef}:${spreadType}:${spreadHomeLine}`,
+        selections: [
+          { code: `HOME_${spreadHomeLine}`, name: `${homeName} (${spreadHomeLine})`, oddsScaled: spreadHomeOdds, providerSelectionId: `${eventRef}:SPREAD:${spreadHomeLine}:HOME` },
+          { code: `AWAY_${spreadAwayLine}`, name: `${awayName} (${spreadAwayLine})`, oddsScaled: spreadAwayOdds, providerSelectionId: `${eventRef}:SPREAD:${spreadHomeLine}:AWAY` },
+        ],
+      });
+    }
   }
 
   return markets;
@@ -1650,7 +1742,9 @@ export class EspnPublicSportsAdapter implements ISportsDataProvider {
             league.competition.sportSlug,
             homeName,
             awayName,
+            externalRef,
           );
+          const statsJson = extractEspnStatsJson(homeComp, awayComp);
 
           events.push({
             externalRef,
@@ -1659,6 +1753,8 @@ export class EspnPublicSportsAdapter implements ISportsDataProvider {
             competition: competitionInfo,
             homeTeamName: homeName,
             awayTeamName: awayName,
+            homeLogoUrl: homeComp.team?.logo || null,
+            awayLogoUrl: awayComp.team?.logo || null,
             startTime,
             status: mappedStatus.status,
             homeScore,
@@ -1666,6 +1762,7 @@ export class EspnPublicSportsAdapter implements ISportsDataProvider {
             matchMinute: mappedStatus.matchMinute,
             period: mappedStatus.period,
             isFeatured: Boolean(league.competition.isFeatured),
+            statsJson,
             markets,
           });
 

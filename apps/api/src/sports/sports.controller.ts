@@ -53,6 +53,11 @@ export class SportsController {
     };
   }
 
+  @Get('sports/markets/completeness')
+  getMarketCompleteness(@Query('sport') sport?: string) {
+    return this.sportsSyncService.getMarketCompletenessReport(sport);
+  }
+
   @Get('competitions')
   listCompetitions(
     @Query('sport') sport?: string,
@@ -87,6 +92,11 @@ export class SportsController {
       featured,
       search,
     });
+  }
+
+  @Get('events/:id/diagnostics')
+  getEventDiagnostics(@Param('id') id: string) {
+    return this.sportsSyncService.getEventMarketDiagnostics(id);
   }
 
   @Get('events/:id')

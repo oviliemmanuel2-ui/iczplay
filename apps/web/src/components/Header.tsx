@@ -29,6 +29,7 @@ const NAV_LINKS = [
   { href: '/football', label: 'Football' },
   { href: '/basketball', label: 'Basketball' },
   { href: '/matches', label: 'Upcoming' },
+  { href: '/casino', label: 'Casino', vip: true },
   { href: '/promotions', label: 'Promotions', vip: true },
   { href: '/my-bets', label: 'My Bets' },
   { href: '/wallet', label: 'Wallet' },
@@ -223,6 +224,9 @@ export function Header() {
                     <option value="DECIMAL">Decimal (2.50)</option>
                     <option value="FRACTIONAL">Fractional (3/2)</option>
                     <option value="AMERICAN">American (+150)</option>
+                    <option value="HONG_KONG">Hong Kong (1.50)</option>
+                    <option value="MALAY">Malay (0.80 / -0.67)</option>
+                    <option value="INDONESIAN">Indonesian (+1.50 / -1.25)</option>
                   </select>
                 </div>
               </div>

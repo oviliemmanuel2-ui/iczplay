@@ -326,7 +326,7 @@ export class UpdateMarketConfigDto {
   allowCashOut?: boolean;
 
   @IsString()
-  @IsIn(['MAIN', 'HANDICAP', 'TOTALS', 'HALF_TIME', 'CORNERS', 'CARDS', 'PLAYERS', 'SPECIALS'])
+  @IsIn(['MAIN', 'HANDICAP', 'TOTALS', 'HALF_TIME', 'CORNERS', 'CARDS', 'PLAYERS', 'OUTRIGHTS', 'SPECIALS'])
   @IsOptional()
   category?: string;
 
@@ -337,4 +337,42 @@ export class UpdateMarketConfigDto {
   @IsInt()
   @IsOptional()
   displayOrder?: number;
+}
+
+export class UpdateProviderMappingDto {
+  @IsString()
+  @IsOptional()
+  iczMarketType?: string;
+
+  @IsString()
+  @IsIn(['MAIN', 'HANDICAP', 'TOTALS', 'HALF_TIME', 'CORNERS', 'CARDS', 'PLAYERS', 'OUTRIGHTS', 'SPECIALS'])
+  @IsOptional()
+  category?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  isEnabled?: boolean;
+
+  @IsString()
+  @IsOptional()
+  settlementRule?: string;
+}
+
+export class UpdateCasinoProviderDto {
+  @IsBoolean()
+  @IsOptional()
+  isLicensed?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  isActive?: boolean;
+
+  @IsString()
+  @IsIn(['CONNECTED', 'PROVIDER_PENDING', 'DISABLED'])
+  @IsOptional()
+  status?: string;
+
+  @IsString()
+  @IsOptional()
+  apiBaseUrl?: string;
 }

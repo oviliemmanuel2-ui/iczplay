@@ -113,3 +113,33 @@ export async function requestWithdrawal(payload: { amountKobo: number; bankAccou
 export async function fetchWithdrawals() {
   return apiFetch<WithdrawalItem[]>('/withdrawals', { auth: true });
 }
+
+export interface PaymentMethodItem {
+  code: string;
+  name: string;
+  category: string;
+  providerCode: string;
+  currencies: string[];
+  feeBps: number;
+  minAmountMinor: number;
+  maxAmountMinor: number;
+  requiresCryptoLicense: boolean;
+  isDemoSupported: boolean;
+}
+
+export interface EligiblePaymentMethodsResponse {
+  country: string;
+  currency: string | null;
+  jurisdictionStatus: string;
+  realMoneyAllowed: boolean;
+  regulatoryNote: string;
+  methods: PaymentMethodItem[];
+}
+
+export async function fetchEligiblePaymentMethods(country?: string, currency?: string) {
+  const sp = new URLSearchParams();
+  if (country) sp.set('country', country);
+  if (currency) sp.set('currency', currency);
+  const qs = sp.toString();
+  return apiFetch<EligiblePaymentMethodsResponse>(`/payments/methods${qs ? `?${qs}` : ''}`);
+}

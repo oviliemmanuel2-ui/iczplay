@@ -407,6 +407,10 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
     } else if (query.timeframe === 'tomorrow') {
       where.status = 'UPCOMING';
       where.startTime = { gt: endOfToday, lte: endOfTomorrow };
+    } else if (query.timeframe === 'starting-soon') {
+      const soonEnd = new Date(now.getTime() + 4 * 3600_000);
+      where.status = 'UPCOMING';
+      where.startTime = { gt: now, lte: soonEnd };
     } else if (query.timeframe === 'upcoming') {
       where.status = 'UPCOMING';
       where.startTime = { gt: now };
@@ -526,6 +530,12 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
             t > endOfToday.getTime() &&
             t <= endOfTomorrow.getTime()
           );
+        });
+      } else if (query.timeframe === 'starting-soon') {
+        const soonEndMs = now.getTime() + 4 * 3600_000;
+        filtered = filtered.filter((e) => {
+          const t = new Date(e.startTime).getTime();
+          return e.status === 'UPCOMING' && t > now.getTime() && t <= soonEndMs;
         });
       } else if (query.timeframe === 'upcoming') {
         filtered = filtered.filter(

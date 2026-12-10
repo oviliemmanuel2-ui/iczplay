@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Radio, Clock, Lock, Layers } from 'lucide-react';
+import { ArrowLeft, Radio, Clock, Lock, Layers, Search } from 'lucide-react';
 import { MARKET_CATEGORIES, getMarketCategory } from '@iczplay/shared';
 import { fetchEventDetail, SportEvent } from '@/services/sports';
 import { useSocket } from '@/contexts/SocketContext';
@@ -18,6 +18,7 @@ export default function MatchDetailPage() {
   const { formatMatchTime } = useLocale();
   const [event, setEvent] = useState<SportEvent | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [marketQuery, setMarketQuery] = useState<string>('');
   const [betBuilderActive, setBetBuilderActive] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -70,9 +71,19 @@ export default function MatchDetailPage() {
   }, [categorizedMarkets]);
 
   const visibleMarkets = useMemo(() => {
-    if (selectedCategory === 'ALL') return categorizedMarkets;
-    return categorizedMarkets.filter((m) => m.resolvedCategory === selectedCategory);
-  }, [categorizedMarkets, selectedCategory]);
+    const q = marketQuery.trim().toLowerCase();
+    return categorizedMarkets.filter((m) => {
+      if (selectedCategory !== 'ALL' && m.resolvedCategory !== selectedCategory) return false;
+      if (
+        q &&
+        !m.name.toLowerCase().includes(q) &&
+        !m.selections.some((s) => s.name.toLowerCase().includes(q))
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [categorizedMarkets, selectedCategory, marketQuery]);
 
   const homeScore = liveScore ? liveScore.homeScore : event?.homeScore ?? 0;
   const awayScore = liveScore ? liveScore.awayScore : event?.awayScore ?? 0;
@@ -125,10 +136,18 @@ export default function MatchDetailPage() {
               </div>
 
               <div className="grid grid-cols-3 items-center text-center gap-4 py-2">
-                <div>
-                  <div className="inline-block rounded-md bg-[#101C35] border border-[#2D3F61] px-2.5 py-0.5 text-xs font-extrabold text-slate-300">
-                    {event.homeTeam.shortName}
-                  </div>
+                <div className="flex flex-col items-center">
+                  {event.homeTeam.logoUrl ? (
+                    <img
+                      src={event.homeTeam.logoUrl}
+                      alt={event.homeTeam.name}
+                      className="h-10 w-10 object-contain rounded-lg bg-[#101C35]/70 p-1 border border-[#2D3F61]"
+                    />
+                  ) : (
+                    <div className="inline-block rounded-md bg-[#101C35] border border-[#2D3F61] px-2.5 py-0.5 text-xs font-extrabold text-slate-300">
+                      {event.homeTeam.shortName}
+                    </div>
+                  )}
                   <div className="text-lg sm:text-2xl font-black text-white mt-2">
                     {event.homeTeam.name}
                   </div>
@@ -136,10 +155,18 @@ export default function MatchDetailPage() {
                 <div className="text-3xl sm:text-4xl font-black tabular-nums text-[#00E676]">
                   {status === 'LIVE' || status === 'FINISHED' ? `${homeScore} : ${awayScore}` : 'VS'}
                 </div>
-                <div>
-                  <div className="inline-block rounded-md bg-[#101C35] border border-[#2D3F61] px-2.5 py-0.5 text-xs font-extrabold text-slate-300">
-                    {event.awayTeam.shortName}
-                  </div>
+                <div className="flex flex-col items-center">
+                  {event.awayTeam.logoUrl ? (
+                    <img
+                      src={event.awayTeam.logoUrl}
+                      alt={event.awayTeam.name}
+                      className="h-10 w-10 object-contain rounded-lg bg-[#101C35]/70 p-1 border border-[#2D3F61]"
+                    />
+                  ) : (
+                    <div className="inline-block rounded-md bg-[#101C35] border border-[#2D3F61] px-2.5 py-0.5 text-xs font-extrabold text-slate-300">
+                      {event.awayTeam.shortName}
+                    </div>
+                  )}
                   <div className="text-lg sm:text-2xl font-black text-white mt-2">
                     {event.awayTeam.name}
                   </div>
@@ -210,20 +237,32 @@ export default function MatchDetailPage() {
                     ))}
                   </div>
 
-                  {event.markets.length >= 2 && (
-                    <button
-                      type="button"
-                      onClick={() => setBetBuilderActive((v) => !v)}
-                      className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                        betBuilderActive
-                          ? 'border-[#FFB020] bg-[#FFB020] text-[#101C35]'
-                          : 'border-[#FFB020]/50 bg-[#1E2B43] text-[#FFB020] hover:bg-[#273856]'
-                      }`}
-                    >
-                      <Layers className="h-3.5 w-3.5" />
-                      {betBuilderActive ? 'Bet Builder: ON' : 'Build Bet'}
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    <div className="relative">
+                      <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={marketQuery}
+                        onChange={(e) => setMarketQuery(e.target.value)}
+                        placeholder="Filter markets..."
+                        className="w-36 sm:w-44 rounded-xl border border-[#2D3F61] bg-[#1E2B43] pl-8 pr-2.5 py-1.5 text-xs text-white placeholder-slate-400 focus:border-[#00E676] focus:outline-none"
+                      />
+                    </div>
+                    {event.markets.length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => setBetBuilderActive((v) => !v)}
+                        className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                          betBuilderActive
+                            ? 'border-[#FFB020] bg-[#FFB020] text-[#101C35]'
+                            : 'border-[#FFB020]/50 bg-[#1E2B43] text-[#FFB020] hover:bg-[#273856]'
+                        }`}
+                      >
+                        <Layers className="h-3.5 w-3.5" />
+                        {betBuilderActive ? 'Same Game Multi: ON' : 'Same Game Multi'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {betBuilderActive && (
@@ -263,6 +302,7 @@ export default function MatchDetailPage() {
                             label={sel.name}
                             selectionName={sel.name}
                             oddsScaled={sel.oddsScaled}
+                            previousOddsScaled={sel.previousOddsScaled}
                             selectionStatus={sel.status}
                             allowSameEvent={betBuilderActive}
                           />

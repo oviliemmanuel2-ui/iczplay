@@ -5,6 +5,7 @@ import {
   Headers,
   Param,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -76,6 +77,14 @@ class WebhookPayloadDto {
 @Controller()
 export class PaymentsController {
   constructor(private readonly paymentsService: PaymentsService) {}
+
+  @Get('payments/methods')
+  listPaymentMethods(
+    @Query('country') country?: string,
+    @Query('currency') currency?: string,
+  ) {
+    return this.paymentsService.listEligiblePaymentMethods(country, currency);
+  }
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)

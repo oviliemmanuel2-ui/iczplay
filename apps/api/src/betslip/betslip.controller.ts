@@ -34,19 +34,37 @@ class PutSlipDto {
   items!: SlipItemDto[];
 }
 
+const SYSTEM_RULE_LIST = [
+  'DOUBLES',
+  'TREBLES',
+  'TRIXIE',
+  'PATENT',
+  'YANKEE',
+  'LUCKY_15',
+  'CANADIAN',
+  'LUCKY_31',
+  'HEINZ',
+  'LUCKY_63',
+  'SUPER_HEINZ',
+  'GOLIATH',
+  'ROUND_ROBIN',
+] as const;
+
+type SystemRuleInput = (typeof SYSTEM_RULE_LIST)[number];
+
 class ValidateSlipDto {
   @IsNumber()
   stakeKobo!: number;
 
   @IsString()
-  @IsIn(['SINGLE', 'MULTIPLE', 'ACCUMULATOR', 'SYSTEM', 'BET_BUILDER'])
+  @IsIn(['SINGLE', 'MULTIPLE', 'ACCUMULATOR', 'SYSTEM', 'BET_BUILDER', 'SAME_GAME_MULTI'])
   @IsOptional()
-  betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR' | 'SYSTEM' | 'BET_BUILDER';
+  betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR' | 'SYSTEM' | 'BET_BUILDER' | 'SAME_GAME_MULTI';
 
   @IsString()
-  @IsIn(['DOUBLES', 'TREBLES', 'TRIXIE', 'PATENT', 'YANKEE'])
+  @IsIn(SYSTEM_RULE_LIST)
   @IsOptional()
-  systemRule?: 'DOUBLES' | 'TREBLES' | 'TRIXIE' | 'PATENT' | 'YANKEE';
+  systemRule?: SystemRuleInput;
 
   @IsArray()
   @ValidateNested({ each: true })

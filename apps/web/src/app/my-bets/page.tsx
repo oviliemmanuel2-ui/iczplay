@@ -20,6 +20,7 @@ export default function MyBetsPage() {
   const [cashOutQuotes, setCashOutQuotes] = useState<
     Record<string, { eligible: boolean; cashOutOfferKobo: number }>
   >({});
+  const [cashOutPercentMap, setCashOutPercentMap] = useState<Record<string, number>>({});
   const [cashingOutId, setCashingOutId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -54,14 +55,15 @@ export default function MyBetsPage() {
   }, [loadBets]);
 
   const handleCashOut = async (betId: string) => {
+    const pct = cashOutPercentMap[betId] ?? 100;
     setCashingOutId(betId);
     try {
-      const res = await executeCashOut(betId);
+      const res = await executeCashOut(betId, pct);
       if (res.wallet) {
         updateWallet(res.wallet as WalletSummary);
       }
       pushToast(
-        'Bet Cashed Out!',
+        pct < 100 ? `Partial Cash-Out (${pct}%)!` : 'Bet Cashed Out!',
         `Returned ${formatAmount(res.cashOutOfferKobo, user?.wallet?.currency)} to your wallet.`,
         'success',
       );
@@ -191,20 +193,47 @@ export default function MyBetsPage() {
                   <span className="font-extrabold text-[#FFB020] tabular-nums">
                     {formatOddsDisplay(bet.combinedOddsScaled)}
                   </span>
+                  {bet.partialCashOutKobo ? (
+                    <>
+                      <span className="text-slate-500 mx-2">·</span>
+                      <span className="text-[#00E676] font-semibold">
+                        Partial Cashed: {formatAmount(bet.partialCashOutKobo, user?.wallet?.currency)}
+                      </span>
+                    </>
+                  ) : null}
                 </div>
-                <div className="flex items-center gap-3">
-                  {bet.status === 'PENDING' && cashOutQuotes[bet.id]?.eligible && (
-                    <button
-                      type="button"
-                      disabled={cashingOutId === bet.id}
-                      onClick={() => void handleCashOut(bet.id)}
-                      className="rounded-xl bg-[#FFB020] px-3.5 py-1.5 text-xs font-extrabold text-[#101C35] hover:brightness-105 disabled:opacity-60 transition"
-                    >
-                      {cashingOutId === bet.id
-                        ? 'Cashing Out...'
-                        : `Cash Out ${formatAmount(cashOutQuotes[bet.id].cashOutOfferKobo, user?.wallet?.currency)}`}
-                    </button>
-                  )}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {bet.status === 'PENDING' && cashOutQuotes[bet.id]?.eligible && (() => {
+                    const pct = cashOutPercentMap[bet.id] ?? 100;
+                    const offerForPct = Math.floor((cashOutQuotes[bet.id].cashOutOfferKobo * pct) / 100);
+                    return (
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={pct}
+                          onChange={(e) =>
+                            setCashOutPercentMap((prev) => ({ ...prev, [bet.id]: Number(e.target.value) }))
+                          }
+                          aria-label="Cash out percentage"
+                          className="rounded-lg border border-[#2D3F61] bg-[#101C35] px-2 py-1.5 text-[11px] font-bold text-white"
+                        >
+                          <option value={25}>25% Partial</option>
+                          <option value={50}>50% Partial</option>
+                          <option value={75}>75% Partial</option>
+                          <option value={100}>100% Full</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={cashingOutId === bet.id}
+                          onClick={() => void handleCashOut(bet.id)}
+                          className="rounded-xl bg-[#FFB020] px-3.5 py-1.5 text-xs font-extrabold text-[#101C35] hover:brightness-105 disabled:opacity-60 transition"
+                        >
+                          {cashingOutId === bet.id
+                            ? 'Cashing Out...'
+                            : `Cash Out ${formatAmount(offerForPct, user?.wallet?.currency)}`}
+                        </button>
+                      </div>
+                    );
+                  })()}
                   <div>
                     {bet.status === 'WON' || bet.status === 'VOID' || bet.status === 'CASHED_OUT' ? (
                       <>

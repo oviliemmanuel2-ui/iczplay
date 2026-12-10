@@ -53,6 +53,9 @@ model User {
   rgLimit             ResponsibleGamblingLimit?
   selfExclusions      SelfExclusion[]
   riskAlerts          RiskAlert[]
+  casinoSessions      CasinoSession[]
+  casinoTransactions  CasinoTransaction[]
+  casinoFavorites     CasinoFavorite[]
 
   @@index([status])
   @@index([createdAt])
@@ -274,15 +277,18 @@ model MarketTemplateConfig {
 }
 
 model Market {
-  id         String   @id @default(cuid())
-  eventId    String
-  type       String   // 1X2 | OVER_UNDER | BTTS | DOUBLE_CHANCE | CORRECT_SCORE | HALF_TIME_RESULT | DRAW_NO_BET | ASIAN_HANDICAP | TOTAL_CORNERS | TOTAL_CARDS | MONEYLINE | POINT_SPREAD
-  category   String   @default("MAIN")
-  name       String
-  line       String?  // e.g. "2.5", "-1.5"
-  status     String   @default("OPEN") // OPEN | SUSPENDED | CLOSED | SETTLED
-  isMain     Boolean  @default(false)
-  updatedAt  DateTime @updatedAt
+  id                String    @id @default(cuid())
+  eventId           String
+  type              String    // 1X2 | OVER_UNDER | BTTS | DOUBLE_CHANCE | CORRECT_SCORE | HALF_TIME_RESULT | DRAW_NO_BET | ASIAN_HANDICAP | TOTAL_CORNERS | TOTAL_CARDS | MONEYLINE | POINT_SPREAD | PROVIDER_*
+  category          String    @default("MAIN")
+  name              String
+  line              String?   // e.g. "2.5", "-1.5"
+  status            String    @default("OPEN") // OPEN | SUSPENDED | CLOSED | SETTLED
+  isMain            Boolean   @default(false)
+  providerMarketId  String?
+  providerCode      String?
+  lastOddsUpdatedAt DateTime?
+  updatedAt         DateTime  @updatedAt
 
   event         Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
   selections    Selection[]
@@ -294,14 +300,16 @@ model Market {
 }
 
 model Selection {
-  id               String   @id @default(cuid())
-  marketId         String
-  code             String   // HOME | DRAW | AWAY | OVER | UNDER | YES | NO | 1X | 12 | X2 | 1-0 | etc.
-  name             String
-  oddsScaled       Int      // Integer * 100 (e.g. 1.80 -> 180)
-  status           String   @default("ACTIVE") // ACTIVE | SUSPENDED | WON | LOST | VOID
-  providerRef      String?
-  updatedAt        DateTime @updatedAt
+  id                  String   @id @default(cuid())
+  marketId            String
+  code                String   // HOME | DRAW | AWAY | OVER | UNDER | YES | NO | 1X | 12 | X2 | 1-0 | etc.
+  name                String
+  oddsScaled          Int      // Integer * 100 (e.g. 1.80 -> 180)
+  previousOddsScaled  Int?
+  status              String   @default("ACTIVE") // ACTIVE | SUSPENDED | WON | LOST | VOID
+  providerRef         String?
+  providerSelectionId String?
+  updatedAt           DateTime @updatedAt
 
   market        Market         @relation(fields: [marketId], references: [id], onDelete: Cascade)
   oddsHistory   OddsHistory[]
@@ -309,6 +317,39 @@ model Selection {
   slipItems     BetSlipItem[]
 
   @@index([marketId, status])
+}
+
+model Player {
+  id          String   @id @default(cuid())
+  externalRef String   @unique
+  sportSlug   String
+  teamId      String?
+  name        String
+  position    String?
+  country     String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([sportSlug, name])
+}
+
+model ProviderMarketMapping {
+  id                 String   @id @default(cuid())
+  providerCode       String   @db.VarChar(64)
+  providerMarketKey  String   @db.VarChar(96)
+  providerMarketName String
+  sportSlug          String   @db.VarChar(64)
+  iczMarketType      String
+  category           String   @default("SPECIALS")
+  isAutoDiscovered   Boolean  @default(true)
+  isEnabled          Boolean  @default(true)
+  settlementRule     String?  @db.Text
+  lastSeenAt         DateTime @default(now())
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([providerCode, providerMarketKey, sportSlug])
+  @@index([providerCode, isEnabled])
 }
 
 model OddsHistory {
@@ -368,6 +409,7 @@ model Bet {
   potentialPayoutKobo BigInt
   payoutKobo          BigInt    @default(0)
   cashOutKobo         BigInt?
+  partialCashOutKobo  BigInt    @default(0)
   cashedOutAt         DateTime?
   systemConfigJson    String?   @db.Text
   isDemo              Boolean   @default(true)
@@ -376,13 +418,33 @@ model Bet {
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
-  user          User               @relation(fields: [userId], references: [id])
-  selections    BetSelection[]
-  statusHistory BetStatusHistory[]
-  settlement    Settlement?
+  user                  User                 @relation(fields: [userId], references: [id])
+  selections            BetSelection[]
+  statusHistory         BetStatusHistory[]
+  settlement            Settlement?
+  cashOutTransactions   CashOutTransaction[]
 
   @@index([userId, status, createdAt])
   @@index([status])
+}
+
+model CashOutTransaction {
+  id               String   @id @default(cuid())
+  reference        String   @unique
+  betId            String
+  userId           String
+  type             String   // FULL | PARTIAL
+  partialPercent   Int      @default(100)
+  settledStakeKobo BigInt
+  cashOutAmountKobo BigInt
+  liveOddsScaled   Int
+  ledgerTxId       String?
+  createdAt        DateTime @default(now())
+
+  bet Bet @relation(fields: [betId], references: [id], onDelete: Cascade)
+
+  @@index([betId, createdAt])
+  @@index([userId, createdAt])
 }
 
 model BetSelection {
@@ -864,4 +926,130 @@ model ProviderHealthLog {
 
   @@index([providerCode, createdAt])
   @@index([status, createdAt])
+}
+
+// ==============================================================================
+// INTERNATIONAL PAYMENT METHODS & ONLINE CASINO PLATFORM
+// ==============================================================================
+
+model PaymentMethodConfig {
+  id                   String   @id @default(cuid())
+  code                 String   @unique
+  name                 String
+  category             String   // BANK_TRANSFER | CARD | MOBILE_MONEY | LOCAL_PROVIDER | CRYPTO
+  providerCode         String
+  allowedCountriesJson String   @db.Text
+  blockedCountriesJson String   @db.Text
+  currenciesJson       String   @db.Text
+  feeBps               Int      @default(0)
+  minAmountMinor       BigInt   @default(500)
+  maxAmountMinor       BigInt   @default(2000000)
+  requiresCryptoLicense Boolean @default(false)
+  isDemoSupported      Boolean  @default(true)
+  isActive             Boolean  @default(true)
+  updatedAt            DateTime @updatedAt
+}
+
+model CasinoProvider {
+  id                String    @id @default(cuid())
+  code              String    @unique
+  name              String
+  adapterType       String    // SEAMLESS_AGGREGATOR | PROVABLY_FAIR_ORIGINALS | LIVE_TABLES
+  apiBaseUrl        String?   @db.VarChar(512)
+  isLicensed        Boolean   @default(false)
+  isActive          Boolean   @default(false)
+  status            String    @default("PROVIDER_PENDING") // CONNECTED | PROVIDER_PENDING | DISABLED
+  jurisdictionsJson String    @db.Text
+  lastHealthCheckAt DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  games    CasinoGame[]
+  sessions CasinoSession[]
+}
+
+model CasinoGame {
+  id             String   @id @default(cuid())
+  providerId     String
+  externalGameId String   @db.VarChar(128)
+  slug           String   @unique
+  name           String
+  category       String   // POPULAR | SLOTS | LIVE_CASINO | BLACKJACK | ROULETTE | BACCARAT | POKER | CRASH | INSTANT | GAME_SHOWS | JACKPOT | TABLE_GAMES | SPECIALTY | ORIGINALS
+  thumbnailUrl   String?  @db.VarChar(512)
+  rtpBps         Int?
+  volatility     String?  // LOW | MEDIUM | HIGH
+  isOriginal     Boolean  @default(false)
+  isFeatured     Boolean  @default(false)
+  isActive       Boolean  @default(true)
+  supportsDemo   Boolean  @default(false)
+  minBetMinor    BigInt   @default(100)
+  maxBetMinor    BigInt   @default(1000000)
+  tagsJson       String?  @db.Text
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  provider     CasinoProvider      @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  sessions     CasinoSession[]
+  transactions CasinoTransaction[]
+  favorites    CasinoFavorite[]
+
+  @@unique([providerId, externalGameId])
+  @@index([category, isActive])
+}
+
+model CasinoSession {
+  id           String    @id @default(cuid())
+  userId       String
+  gameId       String
+  providerId   String
+  sessionToken String    @unique
+  currency     String    @default("USD")
+  mode         String    @default("DEMO")
+  launchUrl    String?   @db.Text
+  status       String    @default("OPEN") // OPEN | CLOSED | EXPIRED
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  game         CasinoGame          @relation(fields: [gameId], references: [id])
+  provider     CasinoProvider      @relation(fields: [providerId], references: [id])
+  transactions CasinoTransaction[]
+
+  @@index([userId, startedAt])
+}
+
+model CasinoTransaction {
+  id                  String   @id @default(cuid())
+  reference           String   @unique
+  providerTxId        String   @unique
+  sessionId           String
+  userId              String
+  gameId              String
+  type                String   // BET | WIN | REFUND | BONUS
+  amountKobo          BigInt
+  currency            String   @default("USD")
+  roundId             String?
+  provablyFairSeedHash String? @db.VarChar(128)
+  ledgerTxId          String?
+  status              String   @default("POSTED")
+  createdAt           DateTime @default(now())
+
+  session CasinoSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User          @relation(fields: [userId], references: [id])
+  game    CasinoGame    @relation(fields: [gameId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([sessionId])
+}
+
+model CasinoFavorite {
+  id        String   @id @default(cuid())
+  userId    String
+  gameId    String
+  createdAt DateTime @default(now())
+
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  game CasinoGame @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, gameId])
 }

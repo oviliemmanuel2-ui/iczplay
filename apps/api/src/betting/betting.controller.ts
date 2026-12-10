@@ -34,6 +34,31 @@ class BetSelectionInputDto {
   expectedOddsScaled?: number;
 }
 
+const BETTING_SYSTEM_RULES = [
+  'DOUBLES',
+  'TREBLES',
+  'TRIXIE',
+  'PATENT',
+  'YANKEE',
+  'LUCKY_15',
+  'CANADIAN',
+  'LUCKY_31',
+  'HEINZ',
+  'LUCKY_63',
+  'SUPER_HEINZ',
+  'GOLIATH',
+  'ROUND_ROBIN',
+] as const;
+
+type BettingSystemRule = (typeof BETTING_SYSTEM_RULES)[number];
+
+class CashOutRequestDto {
+  @IsNumber()
+  @Min(10)
+  @IsOptional()
+  partialPercent?: number;
+}
+
 class PlaceBetDto {
   @IsString()
   @IsNotEmpty()
@@ -44,14 +69,14 @@ class PlaceBetDto {
   stakeKobo!: number;
 
   @IsString()
-  @IsIn(['SINGLE', 'MULTIPLE', 'ACCUMULATOR', 'SYSTEM', 'BET_BUILDER'])
+  @IsIn(['SINGLE', 'MULTIPLE', 'ACCUMULATOR', 'SYSTEM', 'BET_BUILDER', 'SAME_GAME_MULTI'])
   @IsOptional()
-  betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR' | 'SYSTEM' | 'BET_BUILDER';
+  betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR' | 'SYSTEM' | 'BET_BUILDER' | 'SAME_GAME_MULTI';
 
   @IsString()
-  @IsIn(['DOUBLES', 'TREBLES', 'TRIXIE', 'PATENT', 'YANKEE'])
+  @IsIn(BETTING_SYSTEM_RULES)
   @IsOptional()
-  systemRule?: 'DOUBLES' | 'TREBLES' | 'TRIXIE' | 'PATENT' | 'YANKEE';
+  systemRule?: BettingSystemRule;
 
   @IsNumber()
   @Min(100)
@@ -103,7 +128,11 @@ export class BettingController {
   }
 
   @Post(':id/cashout')
-  cashOutBet(@Req() req: { user: JwtUserPayload }, @Param('id') id: string) {
-    return this.bettingService.cashOutBet(req.user.sub, id);
+  cashOutBet(
+    @Req() req: { user: JwtUserPayload },
+    @Param('id') id: string,
+    @Body() dto?: CashOutRequestDto,
+  ) {
+    return this.bettingService.cashOutBet(req.user.sub, id, dto?.partialPercent);
   }
 }

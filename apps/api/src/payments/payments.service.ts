@@ -5,12 +5,17 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { formatMoney } from '@iczplay/shared';
+import {
+  DEFAULT_INTERNATIONAL_COUNTRIES,
+  INTERNATIONAL_PAYMENT_METHODS,
+  formatMoney,
+} from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { WalletService } from '../wallet/wallet.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ResponsibleGamblingService } from '../responsible-gambling/rg.service';
 import { InternationalService } from '../international/international.service';
+import { isDatabaseUnavailableError } from '../common/prisma-exception.filter';
 import {
   generateRef,
   signWebhookPayload,
@@ -374,5 +379,107 @@ export class PaymentsService {
       ...w,
       amountKobo: Number(w.amountKobo),
     }));
+  }
+
+  async listEligiblePaymentMethods(countryIso?: string, currencyCode?: string) {
+    const iso = (countryIso || 'GB').trim().toUpperCase();
+    const cur = currencyCode?.trim().toUpperCase();
+
+    let countryStatus: string = 'DEMO_ONLY';
+    let realMoneyAllowed = false;
+    let regulatoryNote = 'Demo settlement mode active pending jurisdictional licensing.';
+
+    try {
+      const country = await this.prisma.country.findUnique({ where: { isoCode: iso } });
+      if (country) {
+        countryStatus = country.bettingStatus;
+        realMoneyAllowed = country.realMoneyAllowed;
+        regulatoryNote = country.regulatoryNote || regulatoryNote;
+      } else {
+        const fallbackCountry = DEFAULT_INTERNATIONAL_COUNTRIES.find((c) => c.isoCode === iso);
+        if (fallbackCountry) {
+          countryStatus = fallbackCountry.bettingStatus;
+          realMoneyAllowed = fallbackCountry.realMoneyAllowed;
+          regulatoryNote = fallbackCountry.regulatoryNote;
+        }
+      }
+    } catch (err) {
+      if (!isDatabaseUnavailableError(err)) throw err;
+      const fallbackCountry = DEFAULT_INTERNATIONAL_COUNTRIES.find((c) => c.isoCode === iso);
+      if (fallbackCountry) {
+        countryStatus = fallbackCountry.bettingStatus;
+        realMoneyAllowed = fallbackCountry.realMoneyAllowed;
+        regulatoryNote = fallbackCountry.regulatoryNote;
+      }
+    }
+
+    if (countryStatus === 'RESTRICTED') {
+      return {
+        country: iso,
+        currency: cur || null,
+        jurisdictionStatus: countryStatus,
+        realMoneyAllowed: false,
+        regulatoryNote,
+        methods: [],
+      };
+    }
+
+    let rawMethods: Array<{
+      code: string;
+      name: string;
+      category: string;
+      providerCode: string;
+      allowedCountries: string[] | '*';
+      blockedCountries: string[];
+      currencies: string[];
+      feeBps: number;
+      minAmountMinor: number;
+      maxAmountMinor: number;
+      requiresCryptoLicense: boolean;
+      isDemoSupported: boolean;
+    }> = INTERNATIONAL_PAYMENT_METHODS;
+
+    try {
+      const dbMethods = await this.prisma.paymentMethodConfig.findMany({
+        where: { isActive: true },
+        orderBy: { code: 'asc' },
+      });
+      if (dbMethods.length > 0) {
+        rawMethods = dbMethods.map((m) => ({
+          code: m.code,
+          name: m.name,
+          category: m.category,
+          providerCode: m.providerCode,
+          allowedCountries: JSON.parse(m.allowedCountriesJson) as string[] | '*',
+          blockedCountries: JSON.parse(m.blockedCountriesJson) as string[],
+          currencies: JSON.parse(m.currenciesJson) as string[],
+          feeBps: m.feeBps,
+          minAmountMinor: Number(m.minAmountMinor),
+          maxAmountMinor: Number(m.maxAmountMinor),
+          requiresCryptoLicense: m.requiresCryptoLicense,
+          isDemoSupported: m.isDemoSupported,
+        }));
+      }
+    } catch (err) {
+      if (!isDatabaseUnavailableError(err)) throw err;
+    }
+
+    const cryptoAllowed = realMoneyAllowed && process.env.CRYPTO_PAYMENTS_ENABLED === 'true';
+    const eligible = rawMethods.filter((m) => {
+      if (m.blockedCountries.includes(iso)) return false;
+      if (m.allowedCountries !== '*' && !m.allowedCountries.includes(iso)) return false;
+      if (cur && !m.currencies.includes(cur)) return false;
+      if (m.requiresCryptoLicense && !cryptoAllowed) return false;
+      return true;
+    });
+
+    return {
+      country: iso,
+      currency: cur || null,
+      jurisdictionStatus: countryStatus,
+      realMoneyAllowed,
+      regulatoryNote,
+      methods: eligible,
+    };
   }
 }

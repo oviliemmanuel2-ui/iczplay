@@ -1018,4 +1018,94 @@ export class AdminService {
     });
     return updated;
   }
+
+  async getMarketCompleteness(sportSlug?: string) {
+    return this.sportsSyncService.getMarketCompletenessReport(sportSlug);
+  }
+
+  async getEventMarketDiagnostics(eventId: string) {
+    return this.sportsSyncService.getEventMarketDiagnostics(eventId);
+  }
+
+  async listProviderMarketMappings() {
+    return this.prisma.providerMarketMapping.findMany({
+      orderBy: [{ lastSeenAt: 'desc' }, { providerCode: 'asc' }],
+      take: 250,
+    });
+  }
+
+  async updateProviderMarketMapping(
+    id: string,
+    dto: { iczMarketType?: string; category?: string; isEnabled?: boolean; settlementRule?: string },
+    admin: JwtAdminPayload,
+    ip?: string,
+  ) {
+    const existing = await this.prisma.providerMarketMapping.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Provider market mapping not found');
+    const updated = await this.prisma.providerMarketMapping.update({
+      where: { id },
+      data: {
+        ...(dto.iczMarketType !== undefined ? { iczMarketType: dto.iczMarketType } : {}),
+        ...(dto.category !== undefined ? { category: dto.category } : {}),
+        ...(dto.isEnabled !== undefined ? { isEnabled: dto.isEnabled } : {}),
+        ...(dto.settlementRule !== undefined ? { settlementRule: dto.settlementRule } : {}),
+      },
+    });
+    await this.audit.log({
+      actorType: 'ADMIN',
+      actorId: admin.sub,
+      actorEmail: admin.email,
+      action: 'PROVIDER_MARKET_MAPPING_UPDATED',
+      entityType: 'ProviderMarketMapping',
+      entityId: id,
+      details: dto,
+      ipAddress: ip,
+    });
+    return updated;
+  }
+
+  async getCasinoOverview() {
+    const [providers, gamesCount, sessionsCount, transactionsCount] = await Promise.all([
+      this.prisma.casinoProvider.findMany({ orderBy: { createdAt: 'asc' } }),
+      this.prisma.casinoGame.count(),
+      this.prisma.casinoSession.count(),
+      this.prisma.casinoTransaction.count(),
+    ]);
+    return {
+      providers,
+      gamesCount,
+      sessionsCount,
+      transactionsCount,
+    };
+  }
+
+  async updateCasinoProvider(
+    id: string,
+    dto: { isLicensed?: boolean; isActive?: boolean; status?: string; apiBaseUrl?: string },
+    admin: JwtAdminPayload,
+    ip?: string,
+  ) {
+    const existing = await this.prisma.casinoProvider.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Casino provider not found');
+    const updated = await this.prisma.casinoProvider.update({
+      where: { id },
+      data: {
+        ...(dto.isLicensed !== undefined ? { isLicensed: dto.isLicensed } : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.apiBaseUrl !== undefined ? { apiBaseUrl: dto.apiBaseUrl } : {}),
+      },
+    });
+    await this.audit.log({
+      actorType: 'ADMIN',
+      actorId: admin.sub,
+      actorEmail: admin.email,
+      action: 'CASINO_PROVIDER_UPDATED',
+      entityType: 'CasinoProvider',
+      entityId: id,
+      details: dto,
+      ipAddress: ip,
+    });
+    return updated;
+  }
 }

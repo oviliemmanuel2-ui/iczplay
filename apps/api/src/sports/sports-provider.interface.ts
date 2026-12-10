@@ -11,6 +11,7 @@ export interface NormalizedSelection {
   name: string;
   oddsScaled: number;
   status?: 'ACTIVE' | 'SUSPENDED';
+  providerSelectionId?: string;
 }
 
 export interface NormalizedMarket {
@@ -20,6 +21,8 @@ export interface NormalizedMarket {
   line?: string | null;
   isMain: boolean;
   status?: 'OPEN' | 'SUSPENDED';
+  providerMarketId?: string;
+  providerMarketKey?: string;
   selections: NormalizedSelection[];
 }
 
@@ -40,6 +43,8 @@ export interface NormalizedEvent {
   competition: NormalizedCompetition;
   homeTeamName: string;
   awayTeamName: string;
+  homeLogoUrl?: string | null;
+  awayLogoUrl?: string | null;
   startTime: Date;
   status: 'UPCOMING' | 'LIVE' | 'FINISHED' | 'CANCELLED' | 'POSTPONED' | 'ABANDONED';
   homeScore: number;

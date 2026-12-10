@@ -8,10 +8,13 @@ import {
 import {
   calculateCashOutOfferMinor,
   calculateCombinedOddsScaled,
+  calculatePartialCashOutMinor,
   calculatePotentialPayoutKobo,
   calculateSystemBetSummary,
   formatMoney,
+  getSystemCombinationSizes,
   SystemBetRule,
+  validateSameGameCompatibility,
 } from '@iczplay/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { WalletService } from '../wallet/wallet.service';
@@ -68,6 +71,7 @@ export class BettingService {
       potentialPayoutKobo: Number(bet.potentialPayoutKobo),
       payoutKobo: Number(bet.payoutKobo),
       cashOutKobo: bet.cashOutKobo !== null && bet.cashOutKobo !== undefined ? Number(bet.cashOutKobo) : null,
+      partialCashOutKobo: Number((bet as { partialCashOutKobo?: bigint }).partialCashOutKobo ?? 0n),
       settlement: bet.settlement
         ? {
             ...bet.settlement,
@@ -82,7 +86,7 @@ export class BettingService {
     dto: {
       idempotencyKey: string;
       stakeKobo: number;
-      betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR' | 'SYSTEM' | 'BET_BUILDER';
+      betType?: 'SINGLE' | 'MULTIPLE' | 'ACCUMULATOR' | 'SYSTEM' | 'BET_BUILDER' | 'SAME_GAME_MULTI';
       systemRule?: SystemBetRule;
       stakePerComboKobo?: number;
       acceptOddsChanges?: boolean;
@@ -156,7 +160,8 @@ export class BettingService {
     // 5. Structure validation per betType (SINGLE | MULTIPLE | ACCUMULATOR | SYSTEM | BET_BUILDER)
     const eventIds = dto.selections.map((s) => s.eventId);
     const marketIds = dto.selections.map((s) => s.marketId);
-    const requestedType = dto.betType;
+    const requestedType =
+      dto.betType === 'SAME_GAME_MULTI' ? 'BET_BUILDER' : dto.betType;
 
     if (requestedType === 'BET_BUILDER') {
       if (dto.selections.length < 2) {
@@ -176,17 +181,10 @@ export class BettingService {
         if (!dto.systemRule) {
           throw new BadRequestException('systemRule is required for System bets');
         }
-        if ((dto.systemRule === 'TRIXIE' || dto.systemRule === 'PATENT') && dto.selections.length !== 3) {
-          throw new BadRequestException(`${dto.systemRule} requires exactly 3 selections`);
-        }
-        if (dto.systemRule === 'YANKEE' && dto.selections.length !== 4) {
-          throw new BadRequestException('YANKEE requires exactly 4 selections');
-        }
-        if (dto.systemRule === 'DOUBLES' && dto.selections.length < 3) {
-          throw new BadRequestException('DOUBLES system requires at least 3 selections');
-        }
-        if (dto.systemRule === 'TREBLES' && dto.selections.length < 4) {
-          throw new BadRequestException('TREBLES system requires at least 4 selections');
+        if (getSystemCombinationSizes(dto.systemRule, dto.selections.length).length === 0) {
+          throw new BadRequestException(
+            `Invalid selection count (${dto.selections.length}) for ${dto.systemRule} system bet`,
+          );
         }
       }
     }
@@ -273,10 +271,16 @@ export class BettingService {
     }
 
     if (requestedType === 'BET_BUILDER') {
-      const types = new Set(selectionRecords.map((r) => r.market.type));
-      const hasDrawPick = acceptedSelections.some((s) => s.selectionCode === 'DRAW');
-      if (hasDrawPick && types.has('DRAW_NO_BET')) {
-        throw new BadRequestException('Draw selection is incompatible with Draw No Bet in Bet Builder');
+      const compat = validateSameGameCompatibility(
+        selectionRecords.map((r) => ({
+          eventId: r.market.eventId,
+          marketId: r.marketId,
+          marketType: r.market.type,
+          selectionCode: r.code,
+        })),
+      );
+      if (!compat.valid) {
+        throw new BadRequestException(compat.reason || 'Incompatible selections in Bet Builder');
       }
     }
 
@@ -541,19 +545,24 @@ export class BettingService {
       eligible: offerKobo > 0n,
       reason: offerKobo > 0n ? null : 'Cash-out offer unavailable',
       cashOutOfferKobo: Number(offerKobo),
+      remainingStakeKobo: Number(bet.stakeKobo),
+      currentLiveCombinedOddsScaled,
+      partialOptions: [25, 50, 75, 100],
     };
   }
 
-  async cashOutBet(userId: string, betId: string) {
+  async cashOutBet(userId: string, betId: string, partialPercent = 100) {
+    const pct = Math.min(100, Math.max(10, Math.round(partialPercent || 100)));
     const quote = await this.getCashOutQuote(userId, betId);
     if (!quote.eligible || quote.cashOutOfferKobo <= 0) {
       throw new BadRequestException(quote.reason || 'Cash-out is not currently available');
     }
 
-    const offerKobo = BigInt(quote.cashOutOfferKobo);
+    const fullOfferKobo = BigInt(quote.cashOutOfferKobo);
+    const liveOddsScaled = quote.currentLiveCombinedOddsScaled ?? 100;
     const settlementRef = generateRef('CSH');
 
-    const { bet, wallet } = await this.prisma.$transaction(async (tx) => {
+    const { bet, wallet, cashOutAmountKobo, isPartial } = await this.prisma.$transaction(async (tx) => {
       const claimed = await tx.bet.updateMany({
         where: { id: betId, userId, status: 'PENDING' },
         data: { status: 'PROCESSING' },
@@ -563,19 +572,75 @@ export class BettingService {
       }
 
       const existingBet = await tx.bet.findUniqueOrThrow({ where: { id: betId } });
-      const { ledgerTx, wallet: updatedWallet } = await this.walletService.settleBetCashOut(tx, {
-        userId,
-        stakeKobo: existingBet.stakeKobo,
-        cashOutKobo: offerKobo,
-        betReference: existingBet.reference,
+      const partialMath = calculatePartialCashOutMinor({
+        fullCashOutOfferMinor: fullOfferKobo,
+        stakeMinor: existingBet.stakeKobo,
+        potentialPayoutMinor: existingBet.potentialPayoutKobo,
+        partialPercent: pct,
       });
 
+      const isPartialCashOut = pct < 100 && partialMath.remainingStakeMinor > 0n;
+      const settledStake = isPartialCashOut ? partialMath.settledStakeMinor : existingBet.stakeKobo;
+      const cashOutAmount = isPartialCashOut ? partialMath.cashOutMinor : fullOfferKobo;
+
+      if (cashOutAmount <= 0n || settledStake <= 0n) {
+        throw new BadRequestException('Partial cash-out amount is too small');
+      }
+
+      const { ledgerTx, wallet: updatedWallet } = await this.walletService.settleBetCashOut(tx, {
+        userId,
+        stakeKobo: settledStake,
+        cashOutKobo: cashOutAmount,
+        betReference: existingBet.reference,
+        cashOutReference: settlementRef,
+      });
+
+      await tx.cashOutTransaction.create({
+        data: {
+          reference: settlementRef,
+          betId: existingBet.id,
+          userId,
+          type: isPartialCashOut ? 'PARTIAL' : 'FULL',
+          partialPercent: pct,
+          settledStakeKobo: settledStake,
+          cashOutAmountKobo: cashOutAmount,
+          liveOddsScaled,
+          ledgerTxId: ledgerTx.id,
+        },
+      });
+
+      if (isPartialCashOut) {
+        const updatedBet = await tx.bet.update({
+          where: { id: existingBet.id },
+          data: {
+            status: 'PENDING',
+            stakeKobo: partialMath.remainingStakeMinor,
+            potentialPayoutKobo: partialMath.remainingPotentialPayoutMinor,
+            partialCashOutKobo: existingBet.partialCashOutKobo + cashOutAmount,
+          },
+          include: { selections: true, settlement: true },
+        });
+
+        await tx.betStatusHistory.create({
+          data: {
+            betId: existingBet.id,
+            fromStatus: 'PENDING',
+            toStatus: 'PENDING',
+            reason: `Partial cash-out ${pct}% (${settlementRef}) for ${Number(cashOutAmount)}`,
+            actorId: userId,
+          },
+        });
+
+        return { bet: updatedBet, wallet: updatedWallet, cashOutAmountKobo: cashOutAmount, isPartial: true };
+      }
+
+      const totalPaid = existingBet.partialCashOutKobo + cashOutAmount;
       await tx.settlement.create({
         data: {
           betId: existingBet.id,
           reference: settlementRef,
           outcome: 'CASHED_OUT',
-          payoutKobo: offerKobo,
+          payoutKobo: totalPaid,
           ledgerTxId: ledgerTx.id,
           settledBy: `USER:${userId}`,
         },
@@ -585,8 +650,8 @@ export class BettingService {
         where: { id: existingBet.id },
         data: {
           status: 'CASHED_OUT',
-          payoutKobo: offerKobo,
-          cashOutKobo: offerKobo,
+          payoutKobo: totalPaid,
+          cashOutKobo: cashOutAmount,
           cashedOutAt: new Date(),
           settledAt: new Date(),
         },
@@ -598,26 +663,27 @@ export class BettingService {
           betId: existingBet.id,
           fromStatus: 'PENDING',
           toStatus: 'CASHED_OUT',
-          reason: `Cashed out (${settlementRef})`,
+          reason: `Full cash-out (${settlementRef})`,
           actorId: userId,
         },
       });
 
-      return { bet: updatedBet, wallet: updatedWallet };
+      return { bet: updatedBet, wallet: updatedWallet, cashOutAmountKobo: cashOutAmount, isPartial: false };
     });
 
     this.walletService.emitWalletUpdate(userId, wallet);
     await this.notifications.create({
       userId,
       category: 'SETTLEMENT',
-      title: `Bet Cashed Out: ${bet.reference}`,
-      message: `Your bet ${bet.reference} was cashed out for ${formatMoney(offerKobo, wallet.currency)}.`,
+      title: `${isPartial ? 'Partial ' : ''}Bet Cashed Out: ${bet.reference}`,
+      message: `Your bet ${bet.reference} returned ${formatMoney(cashOutAmountKobo, wallet.currency)} via ${isPartial ? `${pct}% partial` : 'full'} cash-out.`,
     });
 
     return {
       bet: this.serializeBet(bet),
       wallet,
-      cashOutOfferKobo: Number(offerKobo),
+      cashOutOfferKobo: Number(cashOutAmountKobo),
+      isPartial,
     };
   }
 }

@@ -19,6 +19,7 @@ import {
   LogOut,
   ExternalLink,
   Globe2,
+  Gamepad2,
 } from 'lucide-react';
 import { AdminAuthProvider, useAdminAuth } from '@/contexts/AdminAuthContext';
 import { WEB_URL } from '@/services/adminApi';
@@ -29,6 +30,7 @@ const MENU = [
   { href: '/customers', label: 'Customers', icon: Users },
   { href: '/kyc', label: 'KYC Queue', icon: FileCheck2 },
   { href: '/sports', label: 'Sports & Odds', icon: Trophy },
+  { href: '/casino', label: 'Casino & Providers', icon: Gamepad2 },
   { href: '/bets', label: 'Bets & Settlements', icon: Receipt },
   { href: '/finance', label: 'Finance & Ledger', icon: Wallet },
   { href: '/risk', label: 'Risk Management', icon: ShieldAlert },

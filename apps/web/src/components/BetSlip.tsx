@@ -4,7 +4,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Trash2, X, AlertCircle, CheckCircle2, Receipt, Loader2, Sparkles, Layers } from 'lucide-react';
 import {
+  calculateImpliedProbabilityPct,
   calculatePotentialPayoutKobo,
+  calculatePotentialProfitMinor,
   calculateSystemBetSummary,
   SystemBetRule,
 } from '@iczplay/shared';
@@ -18,10 +20,18 @@ import { WalletSummary } from '@/services/auth';
 
 const SYSTEM_RULES: Array<{ code: SystemBetRule; label: string }> = [
   { code: 'DOUBLES', label: 'Doubles (2-folds, 3+ legs)' },
-  { code: 'TRIXIE', label: 'Trixie (3x2 + 1x3 = 4 bets, 3 legs)' },
-  { code: 'PATENT', label: 'Patent (3x1 + 3x2 + 1x3 = 7 bets, 3 legs)' },
   { code: 'TREBLES', label: 'Trebles (3-folds, 4+ legs)' },
-  { code: 'YANKEE', label: 'Yankee (6x2 + 4x3 + 1x4 = 11 bets, 4 legs)' },
+  { code: 'TRIXIE', label: 'Trixie (4 bets, 3 legs)' },
+  { code: 'PATENT', label: 'Patent (7 bets, 3 legs)' },
+  { code: 'YANKEE', label: 'Yankee (11 bets, 4 legs)' },
+  { code: 'LUCKY_15', label: 'Lucky 15 (15 bets, 4 legs)' },
+  { code: 'CANADIAN', label: 'Canadian / Super Yankee (26 bets, 5 legs)' },
+  { code: 'LUCKY_31', label: 'Lucky 31 (31 bets, 5 legs)' },
+  { code: 'HEINZ', label: 'Heinz (57 bets, 6 legs)' },
+  { code: 'LUCKY_63', label: 'Lucky 63 (63 bets, 6 legs)' },
+  { code: 'SUPER_HEINZ', label: 'Super Heinz (120 bets, 7 legs)' },
+  { code: 'GOLIATH', label: 'Goliath (247 bets, 8 legs)' },
+  { code: 'ROUND_ROBIN', label: 'Round Robin (2-folds + Acca, 3+ legs)' },
 ];
 
 export function BetSlip() {
@@ -495,28 +505,59 @@ export function BetSlip() {
                   </span>
                 </div>
               ) : (
-                <div className="flex justify-between">
-                  <span className="text-slate-300">Combined Odds</span>
-                  <span className="font-extrabold text-[#FFB020] tabular-nums">
-                    {formatOddsDisplay(combinedOddsScaled)}
-                  </span>
-                </div>
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-slate-300">Total Odds</span>
+                    <span className="font-extrabold text-[#FFB020] tabular-nums">
+                      {formatOddsDisplay(combinedOddsScaled)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-slate-400">Implied Probability</span>
+                    <span className="font-semibold text-slate-200 tabular-nums">
+                      {calculateImpliedProbabilityPct(combinedOddsScaled)}%
+                    </span>
+                  </div>
+                </>
               )}
-              <div className="flex justify-between text-sm items-baseline">
-                <span className="text-white font-semibold">
-                  {effectiveMode === 'SYSTEM' ? 'Max Potential Return' : 'Potential Return'}
-                </span>
-                <span className="font-black text-base text-[#00E676] tabular-nums">
-                  {formatAmount(
-                    effectiveMode === 'SINGLES' && items.length >= 2
-                      ? singlesPotentialPayoutKobo
-                      : effectiveMode === 'SYSTEM' && systemSummary
-                        ? systemSummary.maxPotentialPayoutKobo
-                        : potentialPayoutKobo,
-                    user?.wallet?.currency,
-                  )}
-                </span>
-              </div>
+              {(() => {
+                const payoutMinor =
+                  effectiveMode === 'SINGLES' && items.length >= 2
+                    ? singlesPotentialPayoutKobo
+                    : effectiveMode === 'SYSTEM' && systemSummary
+                      ? systemSummary.maxPotentialPayoutKobo
+                      : potentialPayoutKobo;
+                const totalStakeMinor =
+                  effectiveMode === 'SINGLES' && items.length >= 2
+                    ? stakeKobo * items.length
+                    : effectiveMode === 'SYSTEM' && systemSummary
+                      ? systemSummary.totalStakeKobo
+                      : stakeKobo;
+                const profitMinor = Number(
+                  calculatePotentialProfitMinor(
+                    BigInt(Math.max(0, totalStakeMinor)),
+                    BigInt(Math.max(0, payoutMinor)),
+                  ),
+                );
+                return (
+                  <>
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-slate-400">Net Profit</span>
+                      <span className="font-bold text-slate-200 tabular-nums">
+                        {formatAmount(profitMinor, user?.wallet?.currency)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-sm items-baseline">
+                      <span className="text-white font-semibold">
+                        {effectiveMode === 'SYSTEM' ? 'Max Potential Return' : 'Potential Return'}
+                      </span>
+                      <span className="font-black text-base text-[#00E676] tabular-nums">
+                        {formatAmount(payoutMinor, user?.wallet?.currency)}
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
 
             {errorMsg && (

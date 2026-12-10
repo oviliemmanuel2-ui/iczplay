@@ -22,6 +22,7 @@ import { SupportModule } from './support/support.module';
 import { AdminModule } from './admin/admin.module';
 import { HealthModule } from './health/health.module';
 import { InternationalModule } from './international/international.module';
+import { CasinoModule } from './casino/casino.module';
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { InternationalModule } from './international/international.module';
     PromotionsModule,
     SupportModule,
     AdminModule,
+    CasinoModule,
     HealthModule,
   ],
   providers: [

@@ -14,8 +14,10 @@ import {
   confirmDemoDeposit,
   deleteBankAccount,
   DepositItem,
+  EligiblePaymentMethodsResponse,
   fetchBankAccounts,
   fetchDeposits,
+  fetchEligiblePaymentMethods,
   fetchWallet,
   fetchWalletTransactions,
   fetchWithdrawals,
@@ -28,7 +30,7 @@ import { WalletSummary } from '@/services/auth';
 
 export default function WalletPage() {
   const { user, loading: authLoading, updateWallet } = useAuth();
-  const { currency, formatAmount, formatMatchTime } = useLocale();
+  const { currency, selectedCountry, formatAmount, formatMatchTime } = useLocale();
   const { pushToast } = useToast();
 
   const [wallet, setWallet] = useState<WalletSummary | null>(null);
@@ -36,6 +38,7 @@ export default function WalletPage() {
   const [bankAccounts, setBankAccounts] = useState<BankAccountItem[]>([]);
   const [deposits, setDeposits] = useState<DepositItem[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalItem[]>([]);
+  const [eligiblePayments, setEligiblePayments] = useState<EligiblePaymentMethodsResponse | null>(null);
   const [activeTab, setActiveTab] = useState<'deposit' | 'withdraw' | 'ledger'>('deposit');
   const [loading, setLoading] = useState(true);
 
@@ -84,6 +87,12 @@ export default function WalletPage() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    void fetchEligiblePaymentMethods(selectedCountry, activeCurrency)
+      .then(setEligiblePayments)
+      .catch(() => setEligiblePayments(null));
+  }, [selectedCountry, activeCurrency]);
 
   if (!authLoading && !user) {
     return (
@@ -308,6 +317,34 @@ export default function WalletPage() {
               {depositing && <Loader2 className="h-4 w-4 animate-spin" />}
               Deposit Virtual Funds
             </button>
+
+            {eligiblePayments && (
+              <div className="rounded-xl border border-[#2D3F61] bg-[#101C35] p-3 text-xs space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-white">
+                    Authorized Methods ({eligiblePayments.country})
+                  </span>
+                  <span className="text-[10px] font-semibold text-[#FFB020]">
+                    {eligiblePayments.jurisdictionStatus}
+                  </span>
+                </div>
+                {eligiblePayments.methods.length === 0 ? (
+                  <p className="text-[11px] text-red-300">{eligiblePayments.regulatoryNote}</p>
+                ) : (
+                  <div className="space-y-1">
+                    {eligiblePayments.methods.map((pm) => (
+                      <div
+                        key={pm.code}
+                        className="flex items-center justify-between rounded-lg bg-[#1E2B43] px-2.5 py-1.5 text-[11px]"
+                      >
+                        <span className="font-semibold text-white">{pm.name}</span>
+                        <span className="text-[10px] text-[#00E676] font-mono">{pm.category}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </form>
 
           <div className="lg:col-span-7 icz-card p-5">

@@ -34,11 +34,42 @@ interface MarketConfigRow {
   displayOrder: number;
 }
 
+interface MarketCompletenessReport {
+  sportSlug: string;
+  totalEvents: number;
+  eventsWithMarkets: number;
+  eventsWithoutMarkets: number;
+  totalMarkets: number;
+  averageMarketsPerEvent: number;
+  availableMarketTypes: Array<{ marketType: string; category: string; count: number }>;
+  missingExpectedMarketTypes: Array<{ marketType: string; label: string; category: string; reason: string }>;
+  marketsWithMissingOutcomes: number;
+  marketsWithInvalidOdds: number;
+  suspendedMarketsCount: number;
+  lastSuccessfulSyncAt: string | null;
+  providers: Array<{ code: string; name: string; configured: boolean }>;
+}
+
+interface ProviderMappingRow {
+  id: string;
+  providerCode: string;
+  providerMarketKey: string;
+  providerMarketName: string;
+  sportSlug: string;
+  iczMarketType: string;
+  category: string;
+  isAutoDiscovered: boolean;
+  isEnabled: boolean;
+  lastSeenAt: string;
+}
+
 export default function AdminSportsPage() {
   const [events, setEvents] = useState<EventRow[]>([]);
   const [sports, setSports] = useState<Array<{ id: string; name: string }>>([]);
   const [comps, setComps] = useState<Array<{ id: string; name: string }>>([]);
   const [marketConfigs, setMarketConfigs] = useState<MarketConfigRow[]>([]);
+  const [completeness, setCompleteness] = useState<MarketCompletenessReport | null>(null);
+  const [mappings, setMappings] = useState<ProviderMappingRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
 
   const [sportId, setSportId] = useState('');
@@ -55,18 +86,35 @@ export default function AdminSportsPage() {
   const [settleStatus, setSettleStatus] = useState<'FINISHED' | 'CANCELLED' | 'POSTPONED' | 'ABANDONED'>('FINISHED');
 
   const load = async () => {
-    const [evts, sps, cms, mCfgs] = await Promise.all([
+    const [evts, sps, cms, mCfgs, compReport, mapRows] = await Promise.all([
       adminFetch<EventRow[]>('/events'),
       adminFetch<Array<{ id: string; name: string }>>('/sports'),
       adminFetch<Array<{ id: string; name: string }>>('/competitions'),
       adminFetch<MarketConfigRow[]>('/admin/market-configs').catch(() => []),
+      adminFetch<MarketCompletenessReport>('/admin/markets/completeness').catch(() => null),
+      adminFetch<ProviderMappingRow[]>('/admin/market-mappings').catch(() => []),
     ]);
     setEvents(evts);
     setSports(sps);
     setComps(cms);
     setMarketConfigs(mCfgs);
+    setCompleteness(compReport);
+    setMappings(mapRows);
     if (sps.length && !sportId) setSportId(sps[0].id);
     if (cms.length && !competitionId) setCompetitionId(cms[0].id);
+  };
+
+  const toggleMappingEnabled = async (id: string, current: boolean) => {
+    try {
+      await adminFetch(`/admin/market-mappings/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isEnabled: !current }),
+      });
+      setMsg(`Updated provider market mapping ${id}`);
+      await load();
+    } catch (err) {
+      setMsg(err instanceof AdminApiError ? err.message : 'Failed to update mapping');
+    }
   };
 
   const toggleMarketConfigFlag = async (
@@ -387,6 +435,129 @@ export default function AdminSportsPage() {
           </table>
         </div>
       </div>
+
+      {completeness && (
+        <div className="icz-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-extrabold text-white">Market Completeness &amp; Discovery Monitor</h2>
+              <p className="text-xs text-slate-300">
+                Real-time audit of imported provider markets, missing expected templates, invalid odds, and provider failover status.
+              </p>
+            </div>
+            <span className="text-[11px] text-slate-400">
+              Last Sync: {completeness.lastSuccessfulSyncAt || 'On demand'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+            <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+              <div className="text-slate-400">Events With Markets</div>
+              <div className="text-lg font-black text-[#00E676] mt-0.5">
+                {completeness.eventsWithMarkets} / {completeness.totalEvents}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+              <div className="text-slate-400">Total Markets</div>
+              <div className="text-lg font-black text-white mt-0.5">{completeness.totalMarkets}</div>
+            </div>
+            <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+              <div className="text-slate-400">Avg Markets / Event</div>
+              <div className="text-lg font-black text-[#FFB020] mt-0.5">
+                {completeness.averageMarketsPerEvent}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+              <div className="text-slate-400">Missing Outcomes</div>
+              <div className="text-lg font-black text-white mt-0.5">
+                {completeness.marketsWithMissingOutcomes}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+              <div className="text-slate-400">Suspended / Bad Odds</div>
+              <div className="text-lg font-black text-red-300 mt-0.5">
+                {completeness.suspendedMarketsCount} / {completeness.marketsWithInvalidOdds}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3.5 space-y-2">
+              <div className="font-bold text-[#00E676]">
+                Active Imported Market Types ({completeness.availableMarketTypes.length})
+              </div>
+              <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
+                {completeness.availableMarketTypes.map((m) => (
+                  <span
+                    key={m.marketType}
+                    className="rounded-lg border border-[#2D3F61] bg-[#1E2B43] px-2.5 py-1 text-[11px] font-semibold text-white"
+                  >
+                    {m.marketType} ({m.count})
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3.5 space-y-2">
+              <div className="font-bold text-[#FFB020]">
+                Missing Expected Markets ({completeness.missingExpectedMarketTypes.length})
+              </div>
+              <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                {completeness.missingExpectedMarketTypes.slice(0, 12).map((m) => (
+                  <div key={m.marketType} className="flex justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-white">{m.label}</span>
+                    <span className="text-slate-400 truncate">{m.reason}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mappings.length > 0 && (
+        <div className="icz-card p-5 space-y-3">
+          <h2 className="text-lg font-extrabold text-white">Auto-Discovered Provider Market Mappings</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-[#2D3F61] text-slate-400">
+                  <th className="py-2 pr-3">Provider</th>
+                  <th className="py-2 px-3">Provider Key</th>
+                  <th className="py-2 px-3">Sport</th>
+                  <th className="py-2 px-3">Mapped Type</th>
+                  <th className="py-2 px-3">Category</th>
+                  <th className="py-2 px-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#2D3F61]/60">
+                {mappings.map((mp) => (
+                  <tr key={mp.id}>
+                    <td className="py-2 pr-3 font-mono text-slate-300">{mp.providerCode}</td>
+                    <td className="py-2 px-3 font-bold text-white">{mp.providerMarketName}</td>
+                    <td className="py-2 px-3 text-slate-300">{mp.sportSlug}</td>
+                    <td className="py-2 px-3 font-mono text-[#00E676]">{mp.iczMarketType}</td>
+                    <td className="py-2 px-3">{mp.category}</td>
+                    <td className="py-2 px-3">
+                      <button
+                        type="button"
+                        onClick={() => void toggleMappingEnabled(mp.id, mp.isEnabled)}
+                        className={`rounded-lg px-2.5 py-1 text-[10px] font-extrabold ${
+                          mp.isEnabled
+                            ? 'bg-[#00E676]/20 text-[#00E676]'
+                            : 'bg-slate-800 text-slate-400'
+                        }`}
+                      >
+                        {mp.isEnabled ? 'ENABLED' : 'DISABLED'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
