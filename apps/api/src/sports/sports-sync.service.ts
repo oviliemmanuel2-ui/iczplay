@@ -235,7 +235,14 @@ export class SportsSyncService {
 
         const merged = new Map<string, NormalizedEvent>();
         for (const result of settledResults) {
-          if (result.status !== 'fulfilled') continue;
+          if (result.status === 'rejected') {
+            this.logger.warn(
+              `Provider fetch rejected: ${
+                result.reason instanceof Error ? result.reason.message : String(result.reason)
+              }`,
+            );
+            continue;
+          }
           if (result.value.error) {
             this.logger.warn(
               `Provider ${result.value.providerCode} returned error: ${result.value.error}`,
@@ -291,8 +298,10 @@ export class SportsSyncService {
         }
 
         const snapshots = Array.from(merged.values()).map((e) => this.toSnapshotEvent(e));
-        this.lastSuccessfulSyncAt = new Date().toISOString();
-        const ttlMs = opts?.sportSlug || opts?.date ? 30_000 : 60_000;
+        if (snapshots.length > 0) {
+          this.lastSuccessfulSyncAt = new Date().toISOString();
+        }
+        const ttlMs = snapshots.length === 0 ? 5_000 : opts?.sportSlug || opts?.date ? 30_000 : 60_000;
         this.cache.set(cacheKey, snapshots, ttlMs);
         return snapshots;
       } finally {

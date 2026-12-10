@@ -1436,13 +1436,14 @@ function buildEspnMarkets(
   awayName: string,
   eventRef: string,
 ): NormalizedMarket[] {
-  const oddsEntries = comp.odds || [];
+  const oddsEntries = Array.isArray(comp.odds) ? comp.odds : [];
   if (oddsEntries.length === 0) return [];
 
   const markets: NormalizedMarket[] = [];
   const seenKeys = new Set<string>();
 
   for (const oddsEntry of oddsEntries) {
+    if (!oddsEntry || typeof oddsEntry !== 'object') continue;
     const homeMl = americanOddsToDecimalScaled(
       oddsEntry.moneyline?.home?.close?.odds ??
         oddsEntry.moneyline?.home?.open?.odds ??
@@ -1689,93 +1690,98 @@ export class EspnPublicSportsAdapter implements ISportsDataProvider {
         }
 
         for (const entry of compList) {
-          const comp = entry.comp;
-          const competitors = comp.competitors || [];
-          if (competitors.length < 2) continue;
+          try {
+            const comp = entry.comp;
+            if (!comp) continue;
+            const competitors = comp.competitors || [];
+            if (competitors.length < 2) continue;
 
-          const homeComp = competitors.find((c) => c.homeAway === 'home') || competitors[0];
-          const awayComp =
-            competitors.find((c) => c.homeAway === 'away' && c !== homeComp) || competitors[1];
+            const homeComp = competitors.find((c) => c.homeAway === 'home') || competitors[0];
+            const awayComp =
+              competitors.find((c) => c.homeAway === 'away' && c !== homeComp) || competitors[1];
 
-          const homeName = (
-            homeComp.team?.displayName ||
-            homeComp.athlete?.displayName ||
-            homeComp.team?.shortDisplayName ||
-            homeComp.team?.name ||
-            ''
-          ).trim();
-          const awayName = (
-            awayComp.team?.displayName ||
-            awayComp.athlete?.displayName ||
-            awayComp.team?.shortDisplayName ||
-            awayComp.team?.name ||
-            ''
-          ).trim();
+            const homeName = (
+              homeComp.team?.displayName ||
+              homeComp.athlete?.displayName ||
+              homeComp.team?.shortDisplayName ||
+              homeComp.team?.name ||
+              ''
+            ).trim();
+            const awayName = (
+              awayComp.team?.displayName ||
+              awayComp.athlete?.displayName ||
+              awayComp.team?.shortDisplayName ||
+              awayComp.team?.name ||
+              ''
+            ).trim();
 
-          if (!homeName || !awayName) continue;
-          if (/^tbd\b/i.test(homeName) || /^tbd\b/i.test(awayName)) continue;
+            if (!homeName || !awayName) continue;
+            if (/^tbd\b/i.test(homeName) || /^tbd\b/i.test(awayName)) continue;
 
-          const compId = String(comp.id || rawEvt.id || '').trim();
-          if (!compId) continue;
+            const compId = String(comp.id || rawEvt.id || '').trim();
+            if (!compId) continue;
 
-          const externalRef = `espn_${league.competition.slug}_${compId}`;
-          if (seenExternalRefs.has(externalRef)) continue;
-          seenExternalRefs.add(externalRef);
+            const externalRef = `espn_${league.competition.slug}_${compId}`;
+            if (seenExternalRefs.has(externalRef)) continue;
+            seenExternalRefs.add(externalRef);
 
-          const startIso = comp.date || rawEvt.date;
-          const startTime = startIso ? new Date(startIso) : new Date();
-          if (Number.isNaN(startTime.getTime())) continue;
+            const startIso = comp.date || rawEvt.date;
+            const startTime = startIso ? new Date(startIso) : new Date();
+            if (Number.isNaN(startTime.getTime())) continue;
 
-          const mappedStatus = mapEspnStatus(comp.status || rawEvt.status);
-          const homeScore = Number.parseInt(String(homeComp.score ?? '0'), 10) || 0;
-          const awayScore = Number.parseInt(String(awayComp.score ?? '0'), 10) || 0;
+            const mappedStatus = mapEspnStatus(comp.status || rawEvt.status);
+            const homeScore = Number.parseInt(String(homeComp.score ?? '0'), 10) || 0;
+            const awayScore = Number.parseInt(String(awayComp.score ?? '0'), 10) || 0;
 
-          const competitionInfo: NormalizedCompetition = entry.tournamentName
-            ? {
-                ...league.competition,
-                name: `${league.competition.name} · ${entry.tournamentName}`,
-              }
-            : league.competition;
+            const competitionInfo: NormalizedCompetition = entry.tournamentName
+              ? {
+                  ...league.competition,
+                  name: `${league.competition.name} · ${entry.tournamentName}`,
+                }
+              : league.competition;
 
-          const markets = buildEspnMarkets(
-            comp,
-            league.competition.sportSlug,
-            homeName,
-            awayName,
-            externalRef,
-          );
-          const statsJson = extractEspnStatsJson(homeComp, awayComp);
+            const markets = buildEspnMarkets(
+              comp,
+              league.competition.sportSlug,
+              homeName,
+              awayName,
+              externalRef,
+            );
+            const statsJson = extractEspnStatsJson(homeComp, awayComp);
 
-          events.push({
-            externalRef,
-            providerCode: this.code,
-            sportSlug: league.competition.sportSlug,
-            competition: competitionInfo,
-            homeTeamName: homeName,
-            awayTeamName: awayName,
-            homeLogoUrl: homeComp.team?.logo || null,
-            awayLogoUrl: awayComp.team?.logo || null,
-            startTime,
-            status: mappedStatus.status,
-            homeScore,
-            awayScore,
-            matchMinute: mappedStatus.matchMinute,
-            period: mappedStatus.period,
-            isFeatured: Boolean(league.competition.isFeatured),
-            statsJson,
-            markets,
-          });
-
-          if (mappedStatus.status === 'LIVE' || mappedStatus.status === 'FINISHED') {
-            scores.push({
+            events.push({
               externalRef,
               providerCode: this.code,
+              sportSlug: league.competition.sportSlug,
+              competition: competitionInfo,
+              homeTeamName: homeName,
+              awayTeamName: awayName,
+              homeLogoUrl: homeComp.team?.logo || null,
+              awayLogoUrl: awayComp.team?.logo || null,
+              startTime,
               status: mappedStatus.status,
               homeScore,
               awayScore,
               matchMinute: mappedStatus.matchMinute,
               period: mappedStatus.period,
+              isFeatured: Boolean(league.competition.isFeatured),
+              statsJson,
+              markets,
             });
+
+            if (mappedStatus.status === 'LIVE' || mappedStatus.status === 'FINISHED') {
+              scores.push({
+                externalRef,
+                providerCode: this.code,
+                status: mappedStatus.status,
+                homeScore,
+                awayScore,
+                matchMinute: mappedStatus.matchMinute,
+                period: mappedStatus.period,
+              });
+            }
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : String(err));
           }
         }
       }
