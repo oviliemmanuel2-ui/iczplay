@@ -613,9 +613,10 @@ export class SportsService implements OnModuleInit, OnModuleDestroy {
       if (!isDatabaseUnavailableError(err)) throw err;
       const evt = await this.sportsSync.findLiveSnapshotEventById(id);
       if (!evt) throw new NotFoundException('Event not found');
-      const filteredMarkets = await this.filterMarketsByConfig(evt.markets, evt.status);
+      const enriched = await this.sportsSync.loadEventExtendedMarketsIfAvailable(evt);
+      const filteredMarkets = await this.filterMarketsByConfig(enriched.markets, enriched.status);
       return {
-        ...evt,
+        ...enriched,
         markets: filteredMarkets,
         _count: { markets: filteredMarkets.length },
       };

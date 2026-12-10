@@ -167,13 +167,21 @@ model BankAccount {
 // ==============================================================================
 
 model SportsDataSource {
-  id         String    @id @default(cuid())
-  code       String    @unique // ICZPLAY_DEMO_FEED | THE_ODDS_API
-  name       String
-  isActive   Boolean   @default(true)
-  lastSyncAt DateTime?
-  config     String?   @db.Text
-  createdAt  DateTime  @default(now())
+  id                  String    @id @default(cuid())
+  code                String    @unique // SPORTRADAR_UOF | GENIUS_SPORTS | THE_ODDS_API | API_SPORTS | ESPN_LIVE_FEED
+  name                String
+  priority            Int       @default(100)
+  role                String    @default("SECONDARY") // PRIMARY | SECONDARY | AGGREGATOR | SUPPLEMENTAL | FALLBACK
+  supportsWebSocket   Boolean   @default(false)
+  supportsLiveOdds    Boolean   @default(true)
+  supportsPlayerProps Boolean   @default(false)
+  realMoneyLicensed   Boolean   @default(false)
+  isActive            Boolean   @default(true)
+  lastSyncAt          DateTime?
+  config              String?   @db.Text
+  createdAt           DateTime  @default(now())
+
+  @@index([priority, isActive])
 }
 
 model Sport {
@@ -1052,4 +1060,70 @@ model CasinoFavorite {
   game CasinoGame @relation(fields: [gameId], references: [id], onDelete: Cascade)
 
   @@unique([userId, gameId])
+}
+
+// ==============================================================================
+// MULTI-PROVIDER EVENT/MARKET NORMALIZATION & COMPLETENESS AUDIT
+// ==============================================================================
+
+model ProviderEvent {
+  id              String   @id @default(cuid())
+  providerCode    String   @db.VarChar(64)
+  providerEventId String   @db.VarChar(128)
+  eventId         String?
+  sportSlug       String   @db.VarChar(64)
+  leagueName      String
+  homeTeamName    String
+  awayTeamName    String
+  startTime       DateTime
+  mappingStatus   String   @default("MAPPED") // MAPPED | UNMAPPED | DUPLICATE | ERROR
+  mappingError    String?  @db.Text
+  rawPayloadJson  String?  @db.LongText
+  lastSyncedAt    DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([providerCode, providerEventId])
+  @@index([eventId])
+  @@index([providerCode, mappingStatus])
+}
+
+model ProviderMarket {
+  id                    String   @id @default(cuid())
+  providerCode          String   @db.VarChar(64)
+  providerMarketId      String   @db.VarChar(160)
+  providerEventRef      String   @db.VarChar(160)
+  eventId               String?
+  marketId              String?
+  providerMarketKey     String   @db.VarChar(96)
+  providerMarketName    String
+  category              String   @default("SPECIALS")
+  line                  String?
+  outcomesCount         Int      @default(0)
+  importedOutcomesCount Int      @default(0)
+  missingOddsCount      Int      @default(0)
+  status                String   @default("OPEN") // OPEN | SUSPENDED | UNSUPPORTED | ERROR
+  rawPayloadJson        String?  @db.LongText
+  lastSyncedAt          DateTime @default(now())
+
+  @@unique([providerCode, providerMarketId])
+  @@index([eventId, status])
+  @@index([providerCode, status])
+}
+
+model MarketAvailabilitySnapshot {
+  id                      String   @id @default(cuid())
+  eventId                 String
+  providerCode            String   @db.VarChar(64)
+  availableMarketsCount   Int      @default(0)
+  importedMarketsCount    Int      @default(0)
+  availableOutcomesCount  Int      @default(0)
+  importedOutcomesCount   Int      @default(0)
+  missingOddsMarketsCount Int      @default(0)
+  unsupportedMarketsCount Int      @default(0)
+  suspendedMarketsCount   Int      @default(0)
+  capturedAt              DateTime @default(now())
+
+  @@index([eventId, capturedAt])
+  @@index([providerCode, capturedAt])
 }

@@ -537,33 +537,111 @@ async function main() {
     });
   }
 
-  await prisma.sportsDataSource.upsert({
-    where: { code: 'THE_ODDS_API' },
-    update: { isActive: Boolean(process.env.THE_ODDS_API_KEY) },
-    create: {
-      code: 'THE_ODDS_API',
-      name: 'The Odds API (Global Odds, Fixtures & Scores)',
-      isActive: Boolean(process.env.THE_ODDS_API_KEY),
+  const dataSources = [
+    {
+      code: 'SPORTRADAR_UOF',
+      name: 'Sportradar Unified Odds Feed (UOF AMQP + REST)',
+      priority: 1,
+      role: 'PRIMARY',
+      supportsWebSocket: true,
+      supportsLiveOdds: true,
+      supportsPlayerProps: true,
+      realMoneyLicensed: true,
+      isActive: Boolean(process.env.SPORTRADAR_UOF_ACCESS_TOKEN && process.env.SPORTRADAR_UOF_BOOKMAKER_ID),
+      config: JSON.stringify({
+        requiredEnvVars: ['SPORTRADAR_UOF_ACCESS_TOKEN', 'SPORTRADAR_UOF_BOOKMAKER_ID', 'SPORTRADAR_UOF_ENV'],
+        docs: 'https://developer.sportradar.com/',
+      }),
     },
-  });
-  await prisma.sportsDataSource.upsert({
-    where: { code: 'API_SPORTS' },
-    update: { isActive: Boolean(process.env.API_SPORTS_KEY) },
-    create: {
+    {
+      code: 'GENIUS_SPORTS',
+      name: 'Genius Sports / Betgenius (OAuth2 Fixtures & Ably Push)',
+      priority: 2,
+      role: 'SECONDARY',
+      supportsWebSocket: true,
+      supportsLiveOdds: true,
+      supportsPlayerProps: true,
+      realMoneyLicensed: true,
+      isActive: Boolean(
+        process.env.GENIUS_SPORTS_CLIENT_ID &&
+          process.env.GENIUS_SPORTS_CLIENT_SECRET &&
+          process.env.GENIUS_SPORTS_API_KEY,
+      ),
+      config: JSON.stringify({
+        requiredEnvVars: [
+          'GENIUS_SPORTS_CLIENT_ID',
+          'GENIUS_SPORTS_CLIENT_SECRET',
+          'GENIUS_SPORTS_API_KEY',
+          'GENIUS_SPORTS_AUTH_URL',
+          'GENIUS_SPORTS_API_BASE_URL',
+        ],
+        docs: 'https://developer.geniussports.com/',
+      }),
+    },
+    {
+      code: 'THE_ODDS_API',
+      name: 'The Odds API v4 (Global Bookmakers, Props & Historical)',
+      priority: 3,
+      role: 'AGGREGATOR',
+      supportsWebSocket: false,
+      supportsLiveOdds: true,
+      supportsPlayerProps: true,
+      realMoneyLicensed: false,
+      isActive: Boolean(process.env.THE_ODDS_API_KEY),
+      config: JSON.stringify({
+        requiredEnvVars: ['THE_ODDS_API_KEY', 'THE_ODDS_API_EXTENDED_MARKETS'],
+        docs: 'https://the-odds-api.com/liveapi/guides/v4/',
+      }),
+    },
+    {
       code: 'API_SPORTS',
       name: 'API-Sports (Live Football Fixtures, Clocks & NPFL)',
+      priority: 4,
+      role: 'SUPPLEMENTAL',
+      supportsWebSocket: false,
+      supportsLiveOdds: true,
+      supportsPlayerProps: false,
+      realMoneyLicensed: false,
       isActive: Boolean(process.env.API_SPORTS_KEY),
+      config: JSON.stringify({
+        requiredEnvVars: ['API_SPORTS_KEY'],
+        docs: 'https://www.api-sports.io/documentation/football/v3',
+      }),
     },
-  });
-  await prisma.sportsDataSource.upsert({
-    where: { code: 'ESPN_LIVE_FEED' },
-    update: { isActive: process.env.ESPN_FEED_ENABLED !== 'false' },
-    create: {
+    {
       code: 'ESPN_LIVE_FEED',
-      name: 'ESPN Live Sports Feed',
+      name: 'ESPN Live International Scoreboard (Public Fallback)',
+      priority: 5,
+      role: 'FALLBACK',
+      supportsWebSocket: false,
+      supportsLiveOdds: true,
+      supportsPlayerProps: false,
+      realMoneyLicensed: false,
       isActive: process.env.ESPN_FEED_ENABLED !== 'false',
+      config: JSON.stringify({
+        requiredEnvVars: ['ESPN_FEED_ENABLED'],
+        docs: 'https://site.api.espn.com/',
+      }),
     },
-  });
+  ];
+
+  for (const ds of dataSources) {
+    await prisma.sportsDataSource.upsert({
+      where: { code: ds.code },
+      update: {
+        name: ds.name,
+        priority: ds.priority,
+        role: ds.role,
+        supportsWebSocket: ds.supportsWebSocket,
+        supportsLiveOdds: ds.supportsLiveOdds,
+        supportsPlayerProps: ds.supportsPlayerProps,
+        realMoneyLicensed: ds.realMoneyLicensed,
+        isActive: ds.isActive,
+        config: ds.config,
+      },
+      create: ds,
+    });
+  }
 
   // 5b. Betting Market Category Templates
   for (const tpl of DEFAULT_MARKET_TEMPLATES) {

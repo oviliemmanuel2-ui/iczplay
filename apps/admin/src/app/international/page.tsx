@@ -58,25 +58,59 @@ interface HealthCheckRow {
   message: string;
 }
 
+interface ProviderMatrixRow {
+  code: string;
+  name: string;
+  priority: number;
+  role: string;
+  configured: boolean;
+  capabilities: {
+    supportsWebSocket: boolean;
+    transport: string;
+    supportsPreMatch: boolean;
+    supportsLiveOdds: boolean;
+    supportsPlayerProps: boolean;
+    supportsAlternativeLines: boolean;
+    supportsCornersCards: boolean;
+    supportsHistoricalOdds: boolean;
+    realMoneyAuthorized: boolean;
+    requiredEnvVars: string[];
+    commercialModel: string;
+  };
+  telemetry: {
+    lastAttemptAt: string | null;
+    lastSuccessAt: string | null;
+    lastError: string | null;
+    lastLatencyMs: number | null;
+    consecutiveErrors: number;
+    failoverActive: boolean;
+    rateLimitRemaining: number | null;
+    eventsLastFetched: number;
+  };
+}
+
 export default function AdminInternationalPage() {
   const [tab, setTab] = useState<'providers' | 'countries' | 'currencies'>('providers');
   const [countries, setCountries] = useState<CountryRow[]>([]);
   const [currencies, setCurrencies] = useState<CurrencyRow[]>([]);
   const [providers, setProviders] = useState<ProviderSummaryResponse | null>(null);
+  const [providerMatrix, setProviderMatrix] = useState<ProviderMatrixRow[]>([]);
   const [healthResults, setHealthResults] = useState<HealthCheckRow[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
-    const [cList, curList, prov] = await Promise.all([
+    const [cList, curList, prov, matrix] = await Promise.all([
       adminFetch<CountryRow[]>('/admin/countries'),
       adminFetch<CurrencyRow[]>('/admin/currencies'),
       adminFetch<ProviderSummaryResponse>('/admin/providers'),
+      adminFetch<ProviderMatrixRow[]>('/admin/providers/matrix').catch(() => []),
     ]);
     setCountries(cList);
     setCurrencies(curList);
     setProviders(prov);
+    setProviderMatrix(matrix);
   }, []);
 
   useEffect(() => {
@@ -241,6 +275,82 @@ export default function AdminInternationalPage() {
               );
             })}
           </div>
+
+          {providerMatrix.length > 0 && (
+            <div className="icz-card overflow-x-auto">
+              <div className="border-b border-[#2D3F61] bg-[#101C35] px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-white">
+                Enterprise Odds Provider Evaluation &amp; Failover Matrix
+              </div>
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#101C35] text-slate-400 border-b border-[#2D3F61]">
+                  <tr>
+                    <th className="px-4 py-2.5">Priority / Role</th>
+                    <th className="px-4 py-2.5">Provider</th>
+                    <th className="px-4 py-2.5">Transport</th>
+                    <th className="px-4 py-2.5">Coverage &amp; Markets</th>
+                    <th className="px-4 py-2.5">Failover / Quota</th>
+                    <th className="px-4 py-2.5">Required Env Vars</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#2D3F61]">
+                  {providerMatrix.map((row) => (
+                    <tr key={row.code} className="hover:bg-[#273856]/30">
+                      <td className="px-4 py-3 font-mono">
+                        <span className="font-bold text-[#00E676]">#{row.priority}</span>{' '}
+                        <span className="rounded bg-[#101C35] px-1.5 py-0.5 text-[10px] text-[#FFB020]">
+                          {row.role}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-bold text-white">{row.name}</div>
+                        <div className="text-[10px] font-mono text-slate-400">
+                          {row.code} · {row.configured ? 'CONNECTED' : 'KEY MISSING'}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-[11px] text-slate-200">
+                        {row.capabilities.transport}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1 text-[10px]">
+                          {row.capabilities.supportsLiveOdds && (
+                            <span className="rounded bg-[#00E676]/15 px-1.5 py-0.5 text-[#00E676]">Live</span>
+                          )}
+                          {row.capabilities.supportsWebSocket && (
+                            <span className="rounded bg-[#00E676]/15 px-1.5 py-0.5 text-[#00E676]">WS/Push</span>
+                          )}
+                          {row.capabilities.supportsPlayerProps && (
+                            <span className="rounded bg-[#101C35] px-1.5 py-0.5 text-slate-200">Props</span>
+                          )}
+                          {row.capabilities.supportsAlternativeLines && (
+                            <span className="rounded bg-[#101C35] px-1.5 py-0.5 text-slate-200">Alt Lines</span>
+                          )}
+                          {row.capabilities.supportsCornersCards && (
+                            <span className="rounded bg-[#101C35] px-1.5 py-0.5 text-slate-200">Corners/Cards</span>
+                          )}
+                          {row.capabilities.realMoneyAuthorized && (
+                            <span className="rounded bg-[#FFB020]/20 px-1.5 py-0.5 text-[#FFB020]">Real-Money</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-[11px]">
+                        <div className={row.telemetry.failoverActive ? 'text-[#FFB020] font-bold' : 'text-slate-300'}>
+                          {row.telemetry.failoverActive ? 'FAILOVER ACTIVE' : 'NOMINAL'} · {row.telemetry.eventsLastFetched} evt
+                        </div>
+                        {row.telemetry.rateLimitRemaining !== null && (
+                          <div className="text-slate-400">
+                            Quota left: {row.telemetry.rateLimitRemaining}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-[10px] text-slate-300">
+                        {row.capabilities.requiredEnvVars.join(', ')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           <div className="icz-card overflow-x-auto">
             <div className="border-b border-[#2D3F61] bg-[#101C35] px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-slate-300">

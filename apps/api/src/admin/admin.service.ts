@@ -937,6 +937,59 @@ export class AdminService {
     return this.sportsSyncService.getProvidersSummary();
   }
 
+  async getProvidersMatrix() {
+    return this.sportsSyncService.getProviderEvaluationMatrix();
+  }
+
+  async getRawProviderPayload(eventId: string) {
+    return this.sportsSyncService.getRawProviderPayload(eventId);
+  }
+
+  async suspendEventMarkets(
+    eventId: string,
+    reason: string | undefined,
+    providerCode: string | undefined,
+    admin: JwtAdminPayload,
+    ip?: string,
+  ) {
+    const result = await this.sportsSyncService.suspendEventMarkets(
+      eventId,
+      reason || 'Manual operator suspension',
+      providerCode,
+    );
+    await this.audit.log({
+      actorType: 'ADMIN',
+      actorId: admin.sub,
+      actorEmail: admin.email,
+      action: 'EVENT_MARKETS_SUSPENDED',
+      entityType: 'Event',
+      entityId: eventId,
+      details: { providerCode, ...result },
+      ipAddress: ip,
+    });
+    return result;
+  }
+
+  async reopenEventMarkets(
+    eventId: string,
+    providerCode: string | undefined,
+    admin: JwtAdminPayload,
+    ip?: string,
+  ) {
+    const result = await this.sportsSyncService.reopenEventMarkets(eventId, providerCode);
+    await this.audit.log({
+      actorType: 'ADMIN',
+      actorId: admin.sub,
+      actorEmail: admin.email,
+      action: 'EVENT_MARKETS_REOPENED',
+      entityType: 'Event',
+      entityId: eventId,
+      details: { providerCode, ...result },
+      ipAddress: ip,
+    });
+    return result;
+  }
+
   async checkProvidersHealth() {
     return this.sportsSyncService.checkProvidersHealth();
   }

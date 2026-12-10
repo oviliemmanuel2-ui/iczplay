@@ -1,12 +1,15 @@
 import { resolveDynamicMarketMetadata } from '@iczplay/shared';
 import {
+  BookmakerQuote,
   ISportsDataProvider,
   NormalizedCompetition,
   NormalizedEvent,
   NormalizedMarket,
   NormalizedOddsUpdate,
   NormalizedScoreUpdate,
+  ProviderCapabilities,
   ProviderHealthStatus,
+  ProviderRole,
   ProviderSyncResult,
 } from './sports-provider.interface';
 
@@ -324,6 +327,27 @@ function inferTennisRegion(title: string): string {
 export class DemoSportsFeedAdapter implements ISportsDataProvider {
   readonly code = 'ICZPLAY_DEMO_FEED';
   readonly name = 'ICZPLAY Local Simulation Adapter (Non-Production Only)';
+  readonly priority = 999;
+  readonly role: ProviderRole = 'FALLBACK';
+
+  getCapabilities(): ProviderCapabilities {
+    return {
+      priority: this.priority,
+      role: this.role,
+      supportsWebSocket: false,
+      transport: 'REST_POLLING',
+      supportsPreMatch: false,
+      supportsLiveOdds: false,
+      supportsPlayerProps: false,
+      supportsAlternativeLines: false,
+      supportsCornersCards: false,
+      supportsHistoricalOdds: false,
+      realMoneyAuthorized: false,
+      requiredEnvVars: [],
+      documentationUrl: '',
+      commercialModel: 'Disabled in production',
+    };
+  }
 
   isConfigured(): boolean {
     return false;
@@ -354,9 +378,114 @@ export class DemoSportsFeedAdapter implements ISportsDataProvider {
   }
 }
 
+const THE_ODDS_API_EXTENDED_MARKETS_BY_SPORT: Record<string, string[]> = {
+  football: [
+    'h2h',
+    'totals',
+    'spreads',
+    'btts',
+    'draw_no_bet',
+    'double_chance',
+    'alternate_totals',
+    'alternate_spreads',
+    'team_totals',
+    'h2h_h1',
+    'totals_h1',
+    'spreads_h1',
+    'alternate_totals_corners',
+    'player_goal_scorer_anytime',
+    'player_goal_scorer_first',
+    'player_shots_on_target',
+    'player_assists',
+  ],
+  basketball: [
+    'h2h',
+    'spreads',
+    'totals',
+    'alternate_spreads',
+    'alternate_totals',
+    'team_totals',
+    'h2h_h1',
+    'h2h_q1',
+    'totals_q1',
+    'player_points',
+    'player_rebounds',
+    'player_assists',
+    'player_threes',
+    'player_points_rebounds_assists',
+  ],
+  'american-football': [
+    'h2h',
+    'spreads',
+    'totals',
+    'alternate_spreads',
+    'alternate_totals',
+    'team_totals',
+    'h2h_h1',
+    'h2h_q1',
+    'player_pass_yds',
+    'player_rush_yds',
+    'player_reception_yds',
+    'player_anytime_td',
+  ],
+  'ice-hockey': [
+    'h2h',
+    'spreads',
+    'totals',
+    'alternate_spreads',
+    'alternate_totals',
+    'team_totals',
+    'h2h_p1',
+    'totals_p1',
+    'player_points',
+    'player_shots_on_goal',
+  ],
+  baseball: [
+    'h2h',
+    'spreads',
+    'totals',
+    'alternate_spreads',
+    'alternate_totals',
+    'team_totals',
+    'h2h_1st_5_innings',
+    'totals_1st_5_innings',
+  ],
+};
+
 export class TheOddsApiAdapter implements ISportsDataProvider {
   readonly code = 'THE_ODDS_API';
-  readonly name = 'The Odds API (Global Odds, Fixtures & Scores)';
+  readonly name = 'The Odds API v4 (Global Bookmakers, Props & Historical)';
+  readonly priority = 3;
+  readonly role: ProviderRole = 'AGGREGATOR';
+  private readonly eventSportKeyMap = new Map<string, string>();
+  lastRateLimitRemaining?: number;
+  lastRateLimitUsed?: number;
+
+  getCapabilities(): ProviderCapabilities {
+    return {
+      priority: this.priority,
+      role: this.role,
+      supportsWebSocket: false,
+      transport: 'REST_POLLING',
+      supportsPreMatch: true,
+      supportsLiveOdds: true,
+      supportsPlayerProps: true,
+      supportsAlternativeLines: true,
+      supportsCornersCards: true,
+      supportsHistoricalOdds: true,
+      realMoneyAuthorized: false,
+      requiredEnvVars: ['THE_ODDS_API_KEY', 'THE_ODDS_API_EXTENDED_MARKETS'],
+      documentationUrl: 'https://the-odds-api.com/liveapi/guides/v4/',
+      commercialModel: 'Usage credit API plans (per-event props, EU/UK/US/AU bookmakers, historical snapshots)',
+    };
+  }
+
+  private captureRateHeaders(res: Response) {
+    const rem = Number(res.headers.get('x-requests-remaining'));
+    const used = Number(res.headers.get('x-requests-used'));
+    if (Number.isFinite(rem)) this.lastRateLimitRemaining = rem;
+    if (Number.isFinite(used)) this.lastRateLimitUsed = used;
+  }
 
   private getApiKey(): string {
     return (process.env.THE_ODDS_API_KEY || '').trim();
@@ -384,6 +513,7 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
         `https://api.the-odds-api.com/v4/sports/?apiKey=${encodeURIComponent(apiKey)}`,
         { signal: AbortSignal.timeout(10000) },
       );
+      this.captureRateHeaders(res);
       const latencyMs = Date.now() - startedAt;
       if (!res.ok) {
         return {
@@ -393,6 +523,8 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
           ok: false,
           httpStatus: res.status,
           latencyMs,
+          rateLimitRemaining: this.lastRateLimitRemaining,
+          rateLimitUsed: this.lastRateLimitUsed,
           message: `Provider HTTP ${res.status}`,
         };
       }
@@ -404,6 +536,8 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
         ok: true,
         httpStatus: res.status,
         latencyMs,
+        rateLimitRemaining: this.lastRateLimitRemaining,
+        rateLimitUsed: this.lastRateLimitUsed,
         message: `Connected (${list.filter((s) => s.active).length} active feeds)`,
       };
     } catch (err) {
@@ -477,6 +611,188 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
     return base;
   }
 
+  private parseOddsApiItemMarkets(
+    item: OddsApiEventItem,
+    sportSlug: string,
+  ): NormalizedMarket[] {
+    const markets: NormalizedMarket[] = [];
+    const marketsByKey = new Map<string, NormalizedMarket>();
+    const syncedIso = new Date().toISOString();
+
+    for (const bookmaker of item.bookmakers || []) {
+      const bookmakerName = bookmaker.key || 'bookmaker';
+      for (const bm of bookmaker.markets || []) {
+        const outcomes = bm.outcomes || [];
+        if (outcomes.length === 0) continue;
+
+        const resolved = resolveDynamicMarketMetadata(bm.key, bm.key, sportSlug);
+
+        const groups = new Map<string, OddsApiBookmakerOutcome[]>();
+        for (const o of outcomes) {
+          const linePart = o.point !== undefined ? String(o.point) : '';
+          const descPart = o.description ? String(o.description) : '';
+          const groupKey = `${linePart}|${descPart}`;
+          const arr = groups.get(groupKey) || [];
+          arr.push(o);
+          groups.set(groupKey, arr);
+        }
+
+        for (const [groupKey, groupOutcomes] of groups.entries()) {
+          const [lineRaw, descRaw] = groupKey.split('|');
+          const line = lineRaw || undefined;
+          const dedupKey = `${resolved.marketType}|${line || ''}|${descRaw || ''}`;
+
+          const marketLabel = descRaw
+            ? `${resolved.label}: ${descRaw}${line ? ` (${line})` : ''}`
+            : line
+              ? `${resolved.label} (${line})`
+              : resolved.label;
+
+          const existingMarket = marketsByKey.get(dedupKey);
+          if (!existingMarket) {
+            const newMarket: NormalizedMarket = {
+              type: resolved.marketType,
+              category: resolved.category,
+              name: marketLabel,
+              line: line ?? null,
+              isMain: markets.length === 0 && (bm.key === 'h2h' || bm.key === 'h2h_3_way'),
+              providerMarketKey: bm.key,
+              providerMarketId: `theodds:${item.id}:${bm.key}:${line || 'base'}:${descRaw || 'std'}`,
+              selections: groupOutcomes.map((o, idx) => {
+                const baseName = o.description ? `${o.description} — ${o.name}` : o.name;
+                const code =
+                  o.name === item.home_team
+                    ? line ? `HOME_${line}` : 'HOME'
+                    : o.name === item.away_team
+                      ? line ? `AWAY_${line}` : 'AWAY'
+                      : o.name.toLowerCase() === 'draw'
+                        ? 'DRAW'
+                        : line && /^(over|under)$/i.test(o.name.trim())
+                          ? `${o.name.trim().toUpperCase()}_${line}`
+                          : `${o.name.toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 24)}_${idx}`;
+                const oddsScaled = toOddsScaled(o.price);
+                return {
+                  code,
+                  name: o.point !== undefined && !descRaw ? `${baseName} (${o.point})` : baseName,
+                  oddsScaled,
+                  providerSelectionId: `theodds:${item.id}:${bm.key}:${code}`,
+                  bookmakerQuotes: [
+                    {
+                      providerCode: this.code,
+                      bookmaker: bookmakerName,
+                      oddsScaled,
+                      updatedAt: syncedIso,
+                    },
+                  ],
+                };
+              }),
+            };
+            marketsByKey.set(dedupKey, newMarket);
+            markets.push(newMarket);
+          } else {
+            for (const o of groupOutcomes) {
+              const code =
+                o.name === item.home_team
+                  ? line ? `HOME_${line}` : 'HOME'
+                  : o.name === item.away_team
+                    ? line ? `AWAY_${line}` : 'AWAY'
+                    : o.name.toLowerCase() === 'draw'
+                      ? 'DRAW'
+                      : line && /^(over|under)$/i.test(o.name.trim())
+                        ? `${o.name.trim().toUpperCase()}_${line}`
+                        : o.name.toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 24);
+              const targetSel = existingMarket.selections.find((s) => s.code.startsWith(code));
+              if (targetSel) {
+                const quote: BookmakerQuote = {
+                  providerCode: this.code,
+                  bookmaker: bookmakerName,
+                  oddsScaled: toOddsScaled(o.price),
+                  updatedAt: syncedIso,
+                };
+                targetSel.bookmakerQuotes = [...(targetSel.bookmakerQuotes || []), quote];
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return markets;
+  }
+
+  /**
+   * Documented per-event extended markets & player props discovery:
+   * 1) GET /v4/sports/{sportKey}/events/{eventId}/markets
+   * 2) GET /v4/sports/{sportKey}/events/{eventId}/odds
+   */
+  async fetchEventExtendedMarkets(externalRef: string, sportSlug: string): Promise<NormalizedMarket[]> {
+    const apiKey = this.getApiKey();
+    if (!apiKey || !externalRef.startsWith('theodds:')) return [];
+    const eventId = externalRef.slice('theodds:'.length);
+    const sportKey = this.eventSportKeyMap.get(externalRef);
+    if (!sportKey) return [];
+
+    try {
+      const mktListRes = await fetch(
+        `https://api.the-odds-api.com/v4/sports/${encodeURIComponent(sportKey)}/events/${encodeURIComponent(eventId)}/markets?regions=eu,uk,us&apiKey=${encodeURIComponent(apiKey)}`,
+        { signal: AbortSignal.timeout(8000) },
+      );
+      this.captureRateHeaders(mktListRes);
+
+      let discoveredKeys: string[] = [];
+      if (mktListRes.ok) {
+        const mktPayload = (await mktListRes.json()) as {
+          bookmakers?: Array<{ markets?: Array<{ key?: string }> }>;
+        };
+        const keySet = new Set<string>();
+        for (const bk of mktPayload.bookmakers || []) {
+          for (const mk of bk.markets || []) {
+            if (mk.key) keySet.add(mk.key);
+          }
+        }
+        discoveredKeys = Array.from(keySet);
+      }
+
+      if (discoveredKeys.length === 0) {
+        discoveredKeys = THE_ODDS_API_EXTENDED_MARKETS_BY_SPORT[sportSlug] || [
+          'h2h',
+          'totals',
+          'spreads',
+          'alternate_totals',
+          'alternate_spreads',
+        ];
+      }
+
+      const extRes = await fetch(
+        `https://api.the-odds-api.com/v4/sports/${encodeURIComponent(sportKey)}/events/${encodeURIComponent(eventId)}/odds?regions=eu,uk,us&markets=${encodeURIComponent(discoveredKeys.slice(0, 25).join(','))}&oddsFormat=decimal&apiKey=${encodeURIComponent(apiKey)}`,
+        { signal: AbortSignal.timeout(10000) },
+      );
+      this.captureRateHeaders(extRes);
+      if (!extRes.ok) return [];
+
+      const eventPayload = (await extRes.json()) as OddsApiEventItem;
+      return this.parseOddsApiItemMarkets(eventPayload, sportSlug);
+    } catch {
+      return [];
+    }
+  }
+
+  async fetchHistoricalOdds(sportKey: string, isoTimestamp: string) {
+    const apiKey = this.getApiKey();
+    if (!apiKey) return null;
+    try {
+      const res = await fetch(
+        `https://api.the-odds-api.com/v4/historical/sports/${encodeURIComponent(sportKey)}/odds?apiKey=${encodeURIComponent(apiKey)}&regions=eu,uk,us&markets=h2h,totals,spreads&oddsFormat=decimal&date=${encodeURIComponent(isoTimestamp)}`,
+        { signal: AbortSignal.timeout(10000) },
+      );
+      this.captureRateHeaders(res);
+      if (!res.ok) return null;
+      return (await res.json()) as unknown;
+    } catch {
+      return null;
+    }
+  }
+
   async fetchFixturesAndOdds(sportSlug?: string): Promise<ProviderSyncResult> {
     const apiKey = this.getApiKey();
     const startedAt = Date.now();
@@ -502,6 +818,7 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
           `https://api.the-odds-api.com/v4/sports/${encodeURIComponent(mapping.sportKey)}/odds/?apiKey=${encodeURIComponent(apiKey)}&regions=eu,uk,us&markets=h2h,totals,spreads&oddsFormat=decimal`,
           { signal: AbortSignal.timeout(10000) },
         );
+        this.captureRateHeaders(oddsRes);
         lastHttpStatus = oddsRes.status;
         if (oddsRes.status === 404 || oddsRes.status === 422) {
           continue; // Off-season or inactive competition key
@@ -519,6 +836,7 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
             `https://api.the-odds-api.com/v4/sports/${encodeURIComponent(mapping.sportKey)}/scores/?apiKey=${encodeURIComponent(apiKey)}&daysFrom=1`,
             { signal: AbortSignal.timeout(8000) },
           );
+          this.captureRateHeaders(scoreRes);
           if (scoreRes.ok) {
             const scoreItems = (await scoreRes.json()) as OddsApiScoreItem[];
             for (const s of scoreItems) scoreMap.set(s.id, s);
@@ -529,6 +847,9 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
 
         const nowMs = Date.now();
         for (const item of oddsItems) {
+          const extRef = `theodds:${item.id}`;
+          this.eventSportKeyMap.set(extRef, mapping.sportKey);
+
           const kickoff = new Date(item.commence_time);
           const sc = scoreMap.get(item.id);
           const homeScore = Number(
@@ -546,7 +867,7 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
 
           if (sc) {
             scores.push({
-              externalRef: `theodds:${item.id}`,
+              externalRef: extRef,
               providerCode: this.code,
               status,
               homeScore: Number.isFinite(homeScore) ? homeScore : 0,
@@ -554,83 +875,11 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
             });
           }
 
-          const markets: NormalizedMarket[] = [];
-          const seenMarketKeys = new Set<string>();
-
-          const ingestBookmakerMarkets = (bookmakerMarkets: OddsApiBookmakerMarket[]) => {
-            for (const bm of bookmakerMarkets) {
-              const outcomes = bm.outcomes || [];
-              if (outcomes.length === 0) continue;
-
-              const sportSlug = mapping.competition.sportSlug;
-              const resolved = resolveDynamicMarketMetadata(bm.key, bm.key, sportSlug);
-
-              // Group by (point/line + description) when multiple lines/player props exist
-              const groups = new Map<string, OddsApiBookmakerOutcome[]>();
-              for (const o of outcomes) {
-                const linePart = o.point !== undefined ? String(o.point) : '';
-                const descPart = o.description ? String(o.description) : '';
-                const groupKey = `${linePart}|${descPart}`;
-                const arr = groups.get(groupKey) || [];
-                arr.push(o);
-                groups.set(groupKey, arr);
-              }
-
-              for (const [groupKey, groupOutcomes] of groups.entries()) {
-                const [lineRaw, descRaw] = groupKey.split('|');
-                const line = lineRaw || undefined;
-                const dedupKey = `${resolved.marketType}|${line || ''}|${descRaw || ''}`;
-                if (seenMarketKeys.has(dedupKey)) continue;
-                seenMarketKeys.add(dedupKey);
-
-                const marketLabel = descRaw
-                  ? `${resolved.label}: ${descRaw}${line ? ` (${line})` : ''}`
-                  : line
-                    ? `${resolved.label} (${line})`
-                    : resolved.label;
-
-                markets.push({
-                  type: resolved.marketType,
-                  category: resolved.category,
-                  name: marketLabel,
-                  line: line ?? null,
-                  isMain: markets.length === 0 && (bm.key === 'h2h' || bm.key === 'h2h_3_way'),
-                  providerMarketKey: bm.key,
-                  providerMarketId: `theodds:${item.id}:${bm.key}:${line || 'base'}:${descRaw || 'std'}`,
-                  selections: groupOutcomes.map((o, idx) => {
-                    const baseName = o.description ? `${o.description} — ${o.name}` : o.name;
-                    const code =
-                      o.name === item.home_team
-                        ? line ? `HOME_${line}` : 'HOME'
-                        : o.name === item.away_team
-                          ? line ? `AWAY_${line}` : 'AWAY'
-                          : o.name.toLowerCase() === 'draw'
-                            ? 'DRAW'
-                            : line && /^(over|under)$/i.test(o.name.trim())
-                              ? `${o.name.trim().toUpperCase()}_${line}`
-                              : `${o.name.toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 24)}_${idx}`;
-
-                    return {
-                      code,
-                      name: o.point !== undefined && !descRaw ? `${baseName} (${o.point})` : baseName,
-                      oddsScaled: toOddsScaled(o.price),
-                      providerSelectionId: `theodds:${item.id}:${bm.key}:${code}`,
-                    };
-                  }),
-                });
-              }
-            }
-          };
-
-          // Ingest all markets across bookmakers (preferring primary bookmaker first, filling extra unique markets from others)
-          for (const bookmaker of item.bookmakers || []) {
-            ingestBookmakerMarkets(bookmaker.markets || []);
-          }
-
+          const markets = this.parseOddsApiItemMarkets(item, mapping.competition.sportSlug);
           if (markets.length === 0) continue;
 
           events.push({
-            externalRef: `theodds:${item.id}`,
+            externalRef: extRef,
             providerCode: this.code,
             sportSlug: mapping.competition.sportSlug,
             competition: mapping.competition,
@@ -641,6 +890,7 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
             homeScore: Number.isFinite(homeScore) ? homeScore : 0,
             awayScore: Number.isFinite(awayScore) ? awayScore : 0,
             isFeatured: Boolean(mapping.competition.isFeatured),
+            rawPayload: item,
             markets,
           });
         }
@@ -655,6 +905,8 @@ export class TheOddsApiAdapter implements ISportsDataProvider {
       scores,
       error: firstError,
       httpStatus: lastHttpStatus,
+      rateLimitRemaining: this.lastRateLimitRemaining,
+      rateLimitUsed: this.lastRateLimitUsed,
       latencyMs: Date.now() - startedAt,
     };
   }
@@ -740,6 +992,27 @@ function mapApiSportsStatus(shortStatus: string): {
 export class ApiSportsAdapter implements ISportsDataProvider {
   readonly code = 'API_SPORTS';
   readonly name = 'API-Sports (Live Football Fixtures, Scores & NPFL Coverage)';
+  readonly priority = 4;
+  readonly role: ProviderRole = 'SUPPLEMENTAL';
+
+  getCapabilities(): ProviderCapabilities {
+    return {
+      priority: this.priority,
+      role: this.role,
+      supportsWebSocket: false,
+      transport: 'REST_POLLING',
+      supportsPreMatch: true,
+      supportsLiveOdds: false,
+      supportsPlayerProps: true,
+      supportsAlternativeLines: true,
+      supportsCornersCards: true,
+      supportsHistoricalOdds: false,
+      realMoneyAuthorized: false,
+      requiredEnvVars: ['API_SPORTS_KEY'],
+      documentationUrl: 'https://www.api-sports.io/documentation/football/v3',
+      commercialModel: 'Subscription tier REST API (Deep global football fixtures, clocks, pre-match bookmaker odds)',
+    };
+  }
 
   private getApiKey(): string {
     return (process.env.API_SPORTS_KEY || '').trim();
@@ -1594,7 +1867,28 @@ function buildEspnMarkets(
 
 export class EspnPublicSportsAdapter implements ISportsDataProvider {
   readonly code = 'ESPN_LIVE_FEED';
-  readonly name = 'ESPN Live Sports Feed';
+  readonly name = 'ESPN Live International Scoreboard (Public Fallback)';
+  readonly priority = 5;
+  readonly role: ProviderRole = 'FALLBACK';
+
+  getCapabilities(): ProviderCapabilities {
+    return {
+      priority: this.priority,
+      role: this.role,
+      supportsWebSocket: false,
+      transport: 'REST_POLLING',
+      supportsPreMatch: true,
+      supportsLiveOdds: true,
+      supportsPlayerProps: false,
+      supportsAlternativeLines: false,
+      supportsCornersCards: false,
+      supportsHistoricalOdds: false,
+      realMoneyAuthorized: false,
+      requiredEnvVars: ['ESPN_FEED_ENABLED'],
+      documentationUrl: 'https://site.api.espn.com/',
+      commercialModel: 'Zero-key public scoreboard feed (DraftKings headline lines across 26 leagues)',
+    };
+  }
 
   isConfigured(): boolean {
     return process.env.ESPN_FEED_ENABLED !== 'false';
@@ -1766,6 +2060,13 @@ export class EspnPublicSportsAdapter implements ISportsDataProvider {
               period: mappedStatus.period,
               isFeatured: Boolean(league.competition.isFeatured),
               statsJson,
+              rawPayload: {
+                espnEventId: rawEvt.id,
+                compId,
+                leaguePath: league.path,
+                rawOddsEntriesCount: Array.isArray(comp.odds) ? comp.odds.length : 0,
+                rawOddsSample: comp.odds?.[0] || null,
+              },
               markets,
             });
 

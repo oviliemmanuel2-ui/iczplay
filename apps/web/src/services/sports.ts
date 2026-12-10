@@ -1,5 +1,12 @@
 import { apiFetch } from './api';
 
+export interface BookmakerQuoteItem {
+  providerCode: string;
+  bookmaker?: string;
+  oddsScaled: number;
+  updatedAt: string;
+}
+
 export interface SelectionItem {
   id: string;
   marketId: string;
@@ -8,6 +15,8 @@ export interface SelectionItem {
   oddsScaled: number;
   previousOddsScaled?: number | null;
   status: string;
+  providerCode?: string | null;
+  bookmakerQuotes?: BookmakerQuoteItem[];
 }
 
 export interface MarketItem {
@@ -20,6 +29,7 @@ export interface MarketItem {
   status: string;
   isMain: boolean;
   providerMarketId?: string | null;
+  providerCode?: string | null;
   lastOddsUpdatedAt?: string | null;
   selections: SelectionItem[];
 }
@@ -36,6 +46,8 @@ export interface SportEvent {
   period: string | null;
   isFeatured: boolean;
   providerCode?: string | null;
+  providerRefs?: Record<string, string>;
+  oddsComparisonCount?: number;
   lastSyncedAt?: string | null;
   isSimulated?: boolean;
   statsJson: string | null;

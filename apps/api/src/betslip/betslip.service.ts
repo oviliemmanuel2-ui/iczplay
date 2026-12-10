@@ -98,6 +98,7 @@ export class BetslipService {
     eventStatus: string;
     marketName: string;
     marketStatus: string;
+    lastOddsUpdatedAt?: string | Date | null;
     selectionName: string;
     selectionStatus: string;
     oddsScaled: number;
@@ -114,6 +115,15 @@ export class BetslipService {
     }
     if (params.selectionStatus !== 'ACTIVE') {
       params.issues.push(`${params.selectionName} is ${params.selectionStatus}`);
+    }
+    if (params.eventStatus === 'LIVE' && params.lastOddsUpdatedAt) {
+      const updatedMs = new Date(params.lastOddsUpdatedAt).getTime();
+      const maxAgeMs = Number(process.env.LIVE_STALE_ODDS_MAX_AGE_MS || 180000);
+      if (Number.isFinite(updatedMs) && Date.now() - updatedMs > maxAgeMs) {
+        params.issues.push(
+          `Live odds for ${params.marketName} are stale — refresh before placing bet`,
+        );
+      }
     }
     if (params.expectedOddsScaled && params.expectedOddsScaled !== params.oddsScaled) {
       params.oddsChanges.push({
@@ -198,6 +208,7 @@ export class BetslipService {
           eventStatus: sel.market.event.status,
           marketName: sel.market.name,
           marketStatus: sel.market.status,
+          lastOddsUpdatedAt: sel.market.lastOddsUpdatedAt,
           selectionName: sel.name,
           selectionStatus: sel.status,
           oddsScaled: sel.oddsScaled,
@@ -239,6 +250,7 @@ export class BetslipService {
           eventStatus: evt.status,
           marketName: market.name,
           marketStatus: market.status,
+          lastOddsUpdatedAt: market.lastOddsUpdatedAt,
           selectionName: sel.name,
           selectionStatus: sel.status,
           oddsScaled: sel.oddsScaled,

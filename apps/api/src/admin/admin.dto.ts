@@ -376,3 +376,13 @@ export class UpdateCasinoProviderDto {
   @IsOptional()
   apiBaseUrl?: string;
 }
+
+export class SuspendEventMarketsDto {
+  @IsString()
+  @IsOptional()
+  reason?: string;
+
+  @IsString()
+  @IsOptional()
+  providerCode?: string;
+}

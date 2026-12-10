@@ -30,7 +30,10 @@ export class SportsController {
       ]);
 
     const licensedOddsConfigured = Boolean(
-      (process.env.THE_ODDS_API_KEY || '').trim() || (process.env.API_SPORTS_KEY || '').trim(),
+      (process.env.SPORTRADAR_UOF_ACCESS_TOKEN || '').trim() ||
+        (process.env.GENIUS_SPORTS_CLIENT_ID || '').trim() ||
+        (process.env.THE_ODDS_API_KEY || '').trim() ||
+        (process.env.API_SPORTS_KEY || '').trim(),
     );
 
     return {
@@ -56,6 +59,11 @@ export class SportsController {
   @Get('sports/markets/completeness')
   getMarketCompleteness(@Query('sport') sport?: string) {
     return this.sportsSyncService.getMarketCompletenessReport(sport);
+  }
+
+  @Get('sports/providers/matrix')
+  getProvidersMatrix() {
+    return this.sportsSyncService.getProviderEvaluationMatrix();
   }
 
   @Get('competitions')

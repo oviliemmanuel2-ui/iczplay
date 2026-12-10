@@ -40,12 +40,21 @@ interface MarketCompletenessReport {
   eventsWithMarkets: number;
   eventsWithoutMarkets: number;
   totalMarkets: number;
+  availableMarketsCount?: number;
+  importedMarketsCount?: number;
+  availableOutcomesCount?: number;
+  importedOutcomesCount?: number;
+  marketsMissingOddsCount?: number;
+  unsupportedMarketsCount?: number;
   averageMarketsPerEvent: number;
   availableMarketTypes: Array<{ marketType: string; category: string; count: number }>;
   missingExpectedMarketTypes: Array<{ marketType: string; label: string; category: string; reason: string }>;
   marketsWithMissingOutcomes: number;
   marketsWithInvalidOdds: number;
   suspendedMarketsCount: number;
+  providerApiErrors?: Array<{ providerCode: string; error: string; consecutiveErrors: number; lastAttemptAt: string | null }>;
+  eventMappingErrors?: Array<{ eventRef: string; providerCode: string; reason: string; timestamp: string }>;
+  marketMappingErrors?: Array<{ eventRef: string; marketKey: string; providerCode: string; reason: string; timestamp: string }>;
   lastSuccessfulSyncAt: string | null;
   providers: Array<{ code: string; name: string; configured: boolean }>;
 }
@@ -84,6 +93,12 @@ export default function AdminSportsPage() {
   const [homeScore, setHomeScore] = useState('2');
   const [awayScore, setAwayScore] = useState('1');
   const [settleStatus, setSettleStatus] = useState<'FINISHED' | 'CANCELLED' | 'POSTPONED' | 'ABANDONED'>('FINISHED');
+  const [rawInspectData, setRawInspectData] = useState<{
+    eventId: string;
+    rawResponse: unknown;
+    diagnostics: unknown;
+  } | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
 
   const load = async () => {
     const [evts, sps, cms, mCfgs, compReport, mapRows] = await Promise.all([
@@ -200,6 +215,37 @@ export default function AdminSportsPage() {
     });
     setMsg(`Odds updated to ${formatOdds(oddsScaled)}`);
     await load();
+  };
+
+  const handleInspectRawProvider = async (eventId: string) => {
+    setInspectLoading(true);
+    setMsg(null);
+    try {
+      const [rawResponse, diagnostics] = await Promise.all([
+        adminFetch(`/admin/events/${eventId}/raw-provider-response`),
+        adminFetch(`/admin/events/${eventId}/market-diagnostics`),
+      ]);
+      setRawInspectData({ eventId, rawResponse, diagnostics });
+    } catch (err) {
+      setMsg(err instanceof AdminApiError ? err.message : 'Failed to inspect raw provider payload');
+    } finally {
+      setInspectLoading(false);
+    }
+  };
+
+  const handleBulkEventMarkets = async (eventId: string, action: 'suspend-markets' | 'reopen-markets') => {
+    try {
+      const res = await adminFetch<{ status: string; dbMarketsUpdated: number; snapshotMarketsUpdated: number }>(
+        `/admin/events/${eventId}/${action}`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      setMsg(
+        `Event ${eventId} markets ${res.status} (DB: ${res.dbMarketsUpdated}, Live Snapshot: ${res.snapshotMarketsUpdated})`,
+      );
+      await load();
+    } catch (err) {
+      setMsg(err instanceof AdminApiError ? err.message : 'Failed to update event markets');
+    }
   };
 
   return (
@@ -333,12 +379,35 @@ export default function AdminSportsPage() {
                   ({evt.competition.name}) · {evt.status} · Score {evt.homeScore}:{evt.awayScore}
                 </span>
               </div>
-              <button
-                onClick={() => setSettleId(evt.id)}
-                className="rounded-xl bg-[#FFB020] px-3.5 py-1.5 font-extrabold text-[#101C35] hover:brightness-105"
-              >
-                Settle Event
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleInspectRawProvider(evt.id)}
+                  className="rounded-xl border border-[#2D3F61] bg-[#101C35] px-3 py-1.5 font-bold text-slate-200 hover:border-[#00E676] hover:text-white"
+                >
+                  {inspectLoading ? 'Loading...' : 'Inspect Raw Provider'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleBulkEventMarkets(evt.id, 'suspend-markets')}
+                  className="rounded-xl border border-red-400/40 bg-red-500/15 px-3 py-1.5 font-bold text-red-200 hover:bg-red-500/25"
+                >
+                  Suspend Markets
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleBulkEventMarkets(evt.id, 'reopen-markets')}
+                  className="rounded-xl border border-[#00E676]/40 bg-[#00E676]/15 px-3 py-1.5 font-bold text-[#00E676] hover:bg-[#00E676]/25"
+                >
+                  Reopen Markets
+                </button>
+                <button
+                  onClick={() => setSettleId(evt.id)}
+                  className="rounded-xl bg-[#FFB020] px-3.5 py-1.5 font-extrabold text-[#101C35] hover:brightness-105"
+                >
+                  Settle Event
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {evt.markets.map((m) => (
@@ -436,13 +505,49 @@ export default function AdminSportsPage() {
         </div>
       </div>
 
+      {rawInspectData && (
+        <div className="icz-card p-5 space-y-3 border border-[#00E676]/40">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-extrabold text-[#00E676]">
+                Raw Provider Payload &amp; Market Mapping Diagnostics ({rawInspectData.eventId})
+              </h2>
+              <p className="text-xs text-slate-300">
+                Inspects raw JSON/XML summary from connected odds providers and explains any missing markets.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRawInspectData(null)}
+              className="rounded-lg border border-[#2D3F61] bg-[#101C35] px-3 py-1 text-xs font-bold text-slate-200 hover:text-white"
+            >
+              Close Inspector
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
+            <div>
+              <div className="mb-1 font-bold text-slate-300">Market Diagnostics</div>
+              <pre className="max-h-72 overflow-auto rounded-xl border border-[#2D3F61] bg-[#101C35] p-3 font-mono text-slate-200">
+                {JSON.stringify(rawInspectData.diagnostics, null, 2)}
+              </pre>
+            </div>
+            <div>
+              <div className="mb-1 font-bold text-slate-300">Raw Provider Response</div>
+              <pre className="max-h-72 overflow-auto rounded-xl border border-[#2D3F61] bg-[#101C35] p-3 font-mono text-[#00E676]">
+                {JSON.stringify(rawInspectData.rawResponse, null, 2)}
+              </pre>
+            </div>
+          </div>
+        </div>
+      )}
+
       {completeness && (
         <div className="icz-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-lg font-extrabold text-white">Market Completeness &amp; Discovery Monitor</h2>
               <p className="text-xs text-slate-300">
-                Real-time audit of imported provider markets, missing expected templates, invalid odds, and provider failover status.
+                Real-time audit of imported provider markets, outcomes, missing odds, mapping errors, and provider failover status.
               </p>
             </div>
             <span className="text-[11px] text-slate-400">
@@ -450,7 +555,7 @@ export default function AdminSportsPage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs">
             <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
               <div className="text-slate-400">Events With Markets</div>
               <div className="text-lg font-black text-[#00E676] mt-0.5">
@@ -458,25 +563,37 @@ export default function AdminSportsPage() {
               </div>
             </div>
             <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
-              <div className="text-slate-400">Total Markets</div>
-              <div className="text-lg font-black text-white mt-0.5">{completeness.totalMarkets}</div>
-            </div>
-            <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
-              <div className="text-slate-400">Avg Markets / Event</div>
-              <div className="text-lg font-black text-[#FFB020] mt-0.5">
-                {completeness.averageMarketsPerEvent}
-              </div>
-            </div>
-            <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
-              <div className="text-slate-400">Missing Outcomes</div>
+              <div className="text-slate-400">Imported / Available Mkts</div>
               <div className="text-lg font-black text-white mt-0.5">
-                {completeness.marketsWithMissingOutcomes}
+                {completeness.importedMarketsCount ?? completeness.totalMarkets} /{' '}
+                {completeness.availableMarketsCount ?? completeness.totalMarkets}
               </div>
             </div>
             <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
-              <div className="text-slate-400">Suspended / Bad Odds</div>
+              <div className="text-slate-400">Imported / Total Outcomes</div>
+              <div className="text-lg font-black text-[#00E676] mt-0.5">
+                {completeness.importedOutcomesCount ?? 0} / {completeness.availableOutcomesCount ?? 0}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+              <div className="text-slate-400">Missing Odds / Unsupported</div>
+              <div className="text-lg font-black text-[#FFB020] mt-0.5">
+                {completeness.marketsMissingOddsCount ?? completeness.marketsWithInvalidOdds} /{' '}
+                {completeness.unsupportedMarketsCount ?? completeness.missingExpectedMarketTypes.length}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+              <div className="text-slate-400">Suspended Markets</div>
+              <div className="text-lg font-black text-white mt-0.5">
+                {completeness.suspendedMarketsCount}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#101C35] border border-[#2D3F61] p-3">
+              <div className="text-slate-400">API / Mapping Errors</div>
               <div className="text-lg font-black text-red-300 mt-0.5">
-                {completeness.suspendedMarketsCount} / {completeness.marketsWithInvalidOdds}
+                {completeness.providerApiErrors?.length ?? 0} /{' '}
+                {(completeness.eventMappingErrors?.length ?? 0) +
+                  (completeness.marketMappingErrors?.length ?? 0)}
               </div>
             </div>
           </div>

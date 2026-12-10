@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Radio, Clock, Lock, Layers, Search } from 'lucide-react';
+import { ArrowLeft, Radio, Clock, Lock, Layers, Search, ChevronDown, ChevronUp } from 'lucide-react';
 import { MARKET_CATEGORIES, getMarketCategory } from '@iczplay/shared';
 import { fetchEventDetail, SportEvent } from '@/services/sports';
 import { useSocket } from '@/contexts/SocketContext';
@@ -19,6 +19,7 @@ export default function MatchDetailPage() {
   const [event, setEvent] = useState<SportEvent | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [marketQuery, setMarketQuery] = useState<string>('');
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [betBuilderActive, setBetBuilderActive] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -84,6 +85,40 @@ export default function MatchDetailPage() {
       return true;
     });
   }, [categorizedMarkets, selectedCategory, marketQuery]);
+
+  const groupedMarketCategories = useMemo(() => {
+    const groups = new Map<string, typeof visibleMarkets>();
+    for (const m of visibleMarkets) {
+      const cat = m.resolvedCategory || 'SPECIALS';
+      const arr = groups.get(cat) || [];
+      arr.push(m);
+      groups.set(cat, arr);
+    }
+    const ordered: Array<{ code: string; label: string; markets: typeof visibleMarkets }> = [];
+    for (const catMeta of MARKET_CATEGORIES) {
+      const list = groups.get(catMeta.code);
+      if (list && list.length > 0) {
+        ordered.push({ code: catMeta.code, label: catMeta.label, markets: list });
+        groups.delete(catMeta.code);
+      }
+    }
+    for (const [code, list] of groups.entries()) {
+      ordered.push({ code, label: code, markets: list });
+    }
+    return ordered;
+  }, [visibleMarkets]);
+
+  const toggleCategoryAccordion = (code: string) => {
+    setCollapsedCategories((prev) => ({ ...prev, [code]: !prev[code] }));
+  };
+
+  const setAllCategoriesExpanded = (expand: boolean) => {
+    const next: Record<string, boolean> = {};
+    for (const grp of groupedMarketCategories) {
+      next[grp.code] = !expand;
+    }
+    setCollapsedCategories(next);
+  };
 
   const homeScore = liveScore ? liveScore.homeScore : event?.homeScore ?? 0;
   const awayScore = liveScore ? liveScore.awayScore : event?.awayScore ?? 0;
@@ -237,7 +272,7 @@ export default function MatchDetailPage() {
                     ))}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <div className="relative">
                       <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                       <input
@@ -248,6 +283,24 @@ export default function MatchDetailPage() {
                         className="w-36 sm:w-44 rounded-xl border border-[#2D3F61] bg-[#1E2B43] pl-8 pr-2.5 py-1.5 text-xs text-white placeholder-slate-400 focus:border-[#00E676] focus:outline-none"
                       />
                     </div>
+                    {groupedMarketCategories.length > 1 && (
+                      <div className="inline-flex rounded-xl border border-[#2D3F61] bg-[#1E2B43] p-0.5 text-[11px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setAllCategoriesExpanded(true)}
+                          className="rounded-lg px-2 py-1 text-slate-200 hover:text-white"
+                        >
+                          Expand All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAllCategoriesExpanded(false)}
+                          className="rounded-lg px-2 py-1 text-slate-200 hover:text-white"
+                        >
+                          Collapse All
+                        </button>
+                      </div>
+                    )}
                     {event.markets.length >= 2 && (
                       <button
                         type="button"
@@ -272,42 +325,91 @@ export default function MatchDetailPage() {
                   </div>
                 )}
 
-                {visibleMarkets.map((market) => {
-                  const mStatus = marketStatuses[market.id] || market.status;
+                {groupedMarketCategories.map((group) => {
+                  const isCollapsed = Boolean(collapsedCategories[group.code]);
                   return (
-                    <div key={market.id} className="icz-card p-4 sm:p-5">
-                      <div className="flex items-center justify-between mb-3.5 pb-2 border-b border-[#2D3F61]/80">
+                    <div key={group.code} className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleCategoryAccordion(group.code)}
+                        className="w-full flex items-center justify-between rounded-xl border border-[#2D3F61] bg-[#1E2B43] px-4 py-2.5 text-left hover:border-[#00E676]/60 transition"
+                      >
                         <div className="flex items-center gap-2">
-                          <h3 className="text-sm font-extrabold text-white">{market.name}</h3>
-                          <span className="rounded-md bg-[#101C35] border border-[#2D3F61] px-2 py-0.5 text-[10px] font-semibold text-slate-300">
-                            {market.resolvedCategory}
+                          <span className="text-xs font-black uppercase tracking-wider text-white">
+                            {group.label}
+                          </span>
+                          <span className="rounded-full bg-[#101C35] border border-[#2D3F61] px-2 py-0.5 text-[10px] font-bold text-[#00E676]">
+                            {group.markets.length}
                           </span>
                         </div>
-                        {mStatus !== 'OPEN' && (
-                          <span className="inline-flex items-center gap-1 rounded-lg bg-[#101C35] border border-[#FFB020]/40 px-2.5 py-0.5 text-[11px] font-bold text-[#FFB020]">
-                            <Lock className="h-3 w-3" /> {mStatus}
-                          </span>
+                        {isCollapsed ? (
+                          <ChevronDown className="h-4 w-4 text-slate-300" />
+                        ) : (
+                          <ChevronUp className="h-4 w-4 text-[#00E676]" />
                         )}
-                      </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                        {market.selections.map((sel) => (
-                          <OddsButton
-                            key={sel.id}
-                            eventId={event.id}
-                            eventName={`${event.homeTeam.name} vs ${event.awayTeam.name}`}
-                            marketId={market.id}
-                            marketName={market.name}
-                            marketStatus={mStatus}
-                            selectionId={sel.id}
-                            label={sel.name}
-                            selectionName={sel.name}
-                            oddsScaled={sel.oddsScaled}
-                            previousOddsScaled={sel.previousOddsScaled}
-                            selectionStatus={sel.status}
-                            allowSameEvent={betBuilderActive}
-                          />
-                        ))}
-                      </div>
+                      </button>
+
+                      {!isCollapsed &&
+                        group.markets.map((market) => {
+                          const mStatus = marketStatuses[market.id] || market.status;
+                          const maxQuotes = Math.max(
+                            0,
+                            ...market.selections.map((s) => s.bookmakerQuotes?.length || 0),
+                          );
+                          return (
+                            <div key={market.id} className="icz-card p-4 sm:p-5">
+                              <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5 pb-2 border-b border-[#2D3F61]/80">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3 className="text-sm font-extrabold text-white">{market.name}</h3>
+                                  <span className="rounded-md bg-[#101C35] border border-[#2D3F61] px-2 py-0.5 text-[10px] font-semibold text-slate-300">
+                                    {market.resolvedCategory}
+                                  </span>
+                                  {market.providerCode && (
+                                    <span className="rounded-md bg-[#101C35] border border-[#2D3F61] px-2 py-0.5 text-[10px] font-mono text-[#00E676]">
+                                      {market.providerCode}
+                                    </span>
+                                  )}
+                                  {maxQuotes > 1 && (
+                                    <span className="rounded-md bg-[#FFB020]/15 border border-[#FFB020]/40 px-2 py-0.5 text-[10px] font-bold text-[#FFB020]">
+                                      {maxQuotes} books
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  {market.lastOddsUpdatedAt && (
+                                    <span className="text-[10px] text-slate-400">
+                                      Updated {new Date(market.lastOddsUpdatedAt).toLocaleTimeString()}
+                                    </span>
+                                  )}
+                                  {mStatus !== 'OPEN' && (
+                                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#101C35] border border-[#FFB020]/40 px-2.5 py-0.5 text-[11px] font-bold text-[#FFB020]">
+                                      <Lock className="h-3 w-3" /> {mStatus}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                {market.selections.map((sel) => (
+                                  <OddsButton
+                                    key={sel.id}
+                                    eventId={event.id}
+                                    eventName={`${event.homeTeam.name} vs ${event.awayTeam.name}`}
+                                    marketId={market.id}
+                                    marketName={market.name}
+                                    marketStatus={mStatus}
+                                    selectionId={sel.id}
+                                    label={sel.name}
+                                    selectionName={sel.name}
+                                    oddsScaled={sel.oddsScaled}
+                                    previousOddsScaled={sel.previousOddsScaled}
+                                    selectionStatus={sel.status}
+                                    allowSameEvent={betBuilderActive}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
                     </div>
                   );
                 })}

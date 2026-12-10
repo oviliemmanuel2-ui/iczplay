@@ -231,6 +231,15 @@ export class BettingService {
       if (sel.status !== 'ACTIVE') {
         throw new BadRequestException(`Selection unavailable: ${sel.name}`);
       }
+      if (evt.status === 'LIVE' && sel.market.lastOddsUpdatedAt) {
+        const updatedMs = new Date(sel.market.lastOddsUpdatedAt).getTime();
+        const maxAgeMs = Number(process.env.LIVE_STALE_ODDS_MAX_AGE_MS || 180000);
+        if (Number.isFinite(updatedMs) && Date.now() - updatedMs > maxAgeMs) {
+          throw new BadRequestException(
+            `Live odds for ${sel.market.name} are stale — refresh before placing bet`,
+          );
+        }
+      }
       const mCfg = cfgMap.get(sel.market.type);
       if (mCfg) {
         if (!mCfg.isEnabled) {

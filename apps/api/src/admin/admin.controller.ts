@@ -30,6 +30,7 @@ import {
   ResolveRiskAlertDto,
   ReviewKycDto,
   SettleEventDto,
+  SuspendEventMarketsDto,
   TogglePromotionDto,
   TriggerProviderSyncDto,
   UpdateCasinoProviderDto,
@@ -351,6 +352,12 @@ export class AdminController {
   }
 
   @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Get('providers/matrix')
+  getProvidersMatrix() {
+    return this.adminService.getProvidersMatrix();
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
   @Get('providers/health')
   checkProvidersHealth() {
     return this.adminService.checkProvidersHealth();
@@ -391,6 +398,32 @@ export class AdminController {
   @Get('events/:id/market-diagnostics')
   getEventMarketDiagnostics(@Param('id') id: string) {
     return this.adminService.getEventMarketDiagnostics(id);
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Get('events/:id/raw-provider-response')
+  getEventRawProviderResponse(@Param('id') id: string) {
+    return this.adminService.getRawProviderPayload(id);
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Post('events/:id/suspend-markets')
+  suspendEventMarkets(
+    @Param('id') id: string,
+    @Body() body: SuspendEventMarketsDto,
+    @Req() req: { admin: JwtAdminPayload; ip?: string },
+  ) {
+    return this.adminService.suspendEventMarkets(id, body.reason, body.providerCode, req.admin, req.ip);
+  }
+
+  @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
+  @Post('events/:id/reopen-markets')
+  reopenEventMarkets(
+    @Param('id') id: string,
+    @Body() body: SuspendEventMarketsDto,
+    @Req() req: { admin: JwtAdminPayload; ip?: string },
+  ) {
+    return this.adminService.reopenEventMarkets(id, body.providerCode, req.admin, req.ip);
   }
 
   @RequirePermissions(ADMIN_PERMISSIONS.SPORTS_MANAGE)
